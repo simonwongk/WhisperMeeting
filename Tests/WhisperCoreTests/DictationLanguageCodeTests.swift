@@ -28,9 +28,10 @@ private final class RecordingRefineEngine: DictationRefineEngine, @unchecked Sen
 
 @Test("Every pinned language a helper echoes back names itself in the refine prompt (F447)")
 func everyPinnedLanguageNamesItselfInTheRefinePrompt() {
-    // Derived from the cases, so a language added later is covered without editing this test.
+    // Derived from the cases, so a language added later is covered without editing this test. Only
+    // the languages dictation offers (F1099): German, French and Italian are meeting-only.
     let unnamed = DictationRefinePrompt.system(languageCode: nil)
-    for language in WhisperLanguage.allCases {
+    for language in WhisperLanguage.dictationCases {
         guard let echoed = language.commandLineValue else { continue }
         let result = DictationResult(text: "text", languageCode: echoed)
         #expect(

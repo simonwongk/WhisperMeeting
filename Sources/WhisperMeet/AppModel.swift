@@ -8156,12 +8156,18 @@ final class AppModel: ObservableObject {
     /// The meeting's language and the lines in the other one, for Remove Lines Not in <language>
     /// (F424). Nil when the meeting's language cannot be told. Picks only; nothing is removed until
     /// the user confirms the list and the view calls `removeTranscriptLines`.
-    func linesOutsideMeetingLanguage(for id: UUID) -> (language: TranscriptLanguage, indices: [Int])? {
+    ///
+    /// `language` is the script the filter separates on; `name` is what the sheet calls the meeting —
+    /// "German" for a German meeting (F1099), whose script is `.english`.
+    func linesOutsideMeetingLanguage(for id: UUID) -> (language: TranscriptLanguage, name: String, indices: [Int])? {
         guard let meeting = store.meeting(id: id),
               let language = TranscriptLanguageFilter.meetingLanguage(
                 languageCode: meeting.languageCode, segments: meeting.segments
+              ),
+              let name = TranscriptLanguageFilter.meetingLanguageName(
+                languageCode: meeting.languageCode, segments: meeting.segments
               ) else { return nil }
-        return (language, TranscriptLanguageFilter.indices(notIn: language, segments: meeting.segments))
+        return (language, name, TranscriptLanguageFilter.indices(notIn: language, segments: meeting.segments))
     }
 
     /// The single write behind every line removal: new lines, text rebuilt from them, and the header

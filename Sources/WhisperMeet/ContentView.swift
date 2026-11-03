@@ -1908,7 +1908,7 @@ struct SettingsView: View {
                 }
                 .disabled(dictation.isActive || dictation.isSelfTesting)
                 Picker("Language", selection: $dictation.language) {
-                    ForEach(WhisperLanguage.allCases, id: \.self) { language in
+                    ForEach(WhisperLanguage.dictationCases, id: \.self) { language in
                         Text(language.displayName).tag(language)
                     }
                 }
@@ -4348,11 +4348,15 @@ private struct TranscriptDetailView: View {
             return
         }
         guard !offer.indices.isEmpty else {
-            model.alertMessage = "Every line of this transcript reads as \(offer.language.displayName)."
+            // Named by script, not by `offer.name`: a German meeting's English lines are not found
+            // by this filter, so "every line reads as German" would be a claim it never checked (F1099).
+            let other = (offer.language == .english ? TranscriptLanguage.chinese : .english).displayName
+            model.alertMessage = "No line of this transcript reads as \(other)."
             return
         }
         languageRemovalOffer = LanguageRemovalOffer(
             language: offer.language,
+            languageName: offer.name,
             lines: offer.indices.map { index in
                 let segment = meeting.segments[index]
                 return LanguageRemovalOffer.Line(
@@ -4860,6 +4864,9 @@ private struct LanguageRemovalOffer: Identifiable {
     let id = UUID()
     /// The meeting's language — the lines listed are in the OTHER one.
     let language: TranscriptLanguage
+    /// What the meeting's language is called: "German" for a German meeting, whose script is
+    /// `.english` (F1099).
+    let languageName: String
     let lines: [Line]
 }
 
@@ -4884,7 +4891,7 @@ private struct LanguageLineRemovalSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Remove Lines Not in \(offer.language.displayName)").font(.headline)
+                Text("Remove Lines Not in \(offer.languageName)").font(.headline)
                 Text("These lines read as \(otherLanguageName) — often a side-conversation the microphone picked up. Untick any you want to keep. The recording is unchanged, and Edit ▸ Undo puts removed lines back.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -99,16 +99,54 @@ public enum DictationTranscriptionEngine: String, Codable, CaseIterable, Sendabl
     }
 }
 
+/// A language a meeting can be pinned to, or automatic detection.
+///
+/// German, French and Italian are meeting languages since F1099. Both engines take them: openai-whisper
+/// 20250625 accepts the title-cased name for `--language` (`transcribe.py:538`), and the installed
+/// Qwen3-ASR model and forced aligner list all three in `support_languages`. Dictation offers only
+/// `dictationCases`. The raw values are persisted as `MeetingRecord.requestedLanguage` and in Settings,
+/// and a build that does not know one reads it as `.automatic` (`init(storedRequestedLanguage:)`), so
+/// adding a case is safe in both directions.
 public enum WhisperLanguage: String, Codable, CaseIterable, Sendable, Hashable {
     case automatic
     case english
     case chinese
+    case german
+    case french
+    case italian
+
+    /// The languages dictation offers. Its refinement prompt, filler words and Chinese-script handling
+    /// are written for English and Mandarin, so it does not offer a language it cannot refine (F1099).
+    public static let dictationCases: [WhisperLanguage] = [.automatic, .english, .chinese]
 
     public var displayName: String {
         switch self {
         case .automatic: "Detect automatically"
         case .english: "English"
         case .chinese: "Chinese (Mandarin)"
+        case .german: "German"
+        case .french: "French"
+        case .italian: "Italian"
+        }
+    }
+
+    /// What a sentence calls this language — "Mandarin", as the app's advisories say, not the picker's
+    /// "Chinese (Mandarin)". Nil for automatic, which names no language.
+    public var spokenName: String? {
+        switch self {
+        case .automatic: nil
+        case .chinese: "Mandarin"
+        case .english, .german, .french, .italian: displayName
+        }
+    }
+
+    /// The script this language is written in, as the app's script checks tell them apart: Han
+    /// characters, or anything else (`TranscriptLanguage.english` is "not Han"). Nil for automatic.
+    public var script: TranscriptLanguage? {
+        switch self {
+        case .automatic: nil
+        case .chinese: .chinese
+        case .english, .german, .french, .italian: .english
         }
     }
 
@@ -117,6 +155,9 @@ public enum WhisperLanguage: String, Codable, CaseIterable, Sendable, Hashable {
         case .automatic: nil
         case .english: "English"
         case .chinese: "Chinese"
+        case .german: "German"
+        case .french: "French"
+        case .italian: "Italian"
         }
     }
 
@@ -128,6 +169,9 @@ public enum WhisperLanguage: String, Codable, CaseIterable, Sendable, Hashable {
         case .automatic: nil
         case .english: "en"
         case .chinese: "zh"
+        case .german: "de"
+        case .french: "fr"
+        case .italian: "it"
         }
     }
 

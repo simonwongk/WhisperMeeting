@@ -321,3 +321,28 @@ func segmentReRunIsCleanedToo() async throws {
     #expect(updated.repeatsRemoved == 7)
     #expect(model.store.isTranscriptEdited(updated) == false)
 }
+
+// MARK: - F1099: a German, French or Italian meeting is called what it is
+
+@MainActor
+@Test("A German meeting's line filter is named German and offers its Mandarin lines (F1099)")
+func languageFilterNamesAGermanMeetingGerman() throws {
+    let (model, _) = makeModel()
+    let segments = [
+        line("Guten Morgen zusammen, fangen wir mit den Zahlen an.", 10, 14),
+        line("别笑。", 15, 16),
+        line("Der Umsatz ist um zwölf Prozent gestiegen.", 17, 20),
+    ]
+    let id = storeCompletedMeeting(model, segments: segments, languageCode: "de")
+
+    let offer = try #require(model.linesOutsideMeetingLanguage(for: id))
+    #expect(offer.name == "German", "the sheet would say Remove Lines Not in \(offer.name)")
+    #expect(offer.language == .english, "the filter separates scripts; German is not Han")
+    #expect(offer.indices == [1])
+
+    // An English or Mandarin meeting is named as before.
+    let english = storeCompletedMeeting(model, segments: segments, languageCode: "en")
+    #expect(model.linesOutsideMeetingLanguage(for: english)?.name == "English")
+    let mandarin = storeCompletedMeeting(model, segments: [line("别笑。", 1, 2)], languageCode: nil)
+    #expect(model.linesOutsideMeetingLanguage(for: mandarin)?.name == "Mandarin")
+}

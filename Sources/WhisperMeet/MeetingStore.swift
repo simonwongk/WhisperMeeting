@@ -242,8 +242,8 @@ struct MeetingRecord: Codable, Identifiable, Sendable, Equatable {
         set { transcriptionEngineRawValue = newValue?.rawValue }
     }
     /// The language this meeting's transcription was asked to run in — `WhisperLanguage`'s raw value
-    /// ("automatic", "english", "chinese") — or nil for a meeting transcribed before this was
-    /// recorded (F471). Written by `AppModel.apply(result:)` from the Settings snapshot the run was
+    /// ("automatic", "english", "chinese", and since F1099 "german", "french", "italian") — or nil
+    /// for a meeting transcribed before this was recorded (F471). Written by `AppModel.apply(result:)` from the Settings snapshot the run was
     /// queued with, and read by `reTranscribeSegment` through `WhisperLanguage(storedRequestedLanguage:)`.
     ///
     /// Kept apart from `languageCode`, which is what the engine *returned*. Under Automatic — the

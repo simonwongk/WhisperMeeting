@@ -447,3 +447,31 @@ private extension Array where Element: Equatable {
         }
     }
 }
+
+// F1099 — openai-whisper 20250625 accepts a title-cased language name for `--language`
+// (`transcribe.py:538`: `sorted([k.title() for k in TO_LANGUAGE_CODE.keys()])`), and "german",
+// "french" and "italian" are keys of `TO_LANGUAGE_CODE` (`tokenizer.py:13,17,26` map de/fr/it).
+@Test("A German, French or Italian meeting is sent to Whisper with that language pinned (F1099)")
+func pinsGermanFrenchAndItalianForWhisper() async throws {
+    for (language, name, code) in [
+        (WhisperLanguage.german, "German", "de"), (.french, "French", "fr"), (.italian, "Italian", "it"),
+    ] {
+        let fixture = try LocalWhisperFixture()
+        defer { fixture.remove() }
+        let client = LocalWhisperClient(
+            executableURL: fixture.executableURL,
+            modelDirectory: fixture.modelDirectory,
+            scratchDirectory: fixture.scratchDirectory
+        )
+        let result = try await client.transcribe(
+            recordingAt: fixture.audioURL,
+            options: .accuracyFirst(model: .large, language: language)
+        )
+        let arguments = try String(contentsOf: fixture.argumentsURL, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        #expect(arguments.containsSubsequence(["--language", name]))
+        #expect(arguments.containsSubsequence(["--task", "transcribe"]), "never translate")
+        #expect(result.languageCode == code)
+    }
+}

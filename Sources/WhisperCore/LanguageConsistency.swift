@@ -13,11 +13,13 @@ import Foundation
 /// wrong-language *recognition* when the user pins a language the audio was not in, or a future
 /// upstream change — by comparing the produced text's dominant script against the pinned language.
 ///
-/// Scope and limits (see the F32 log): it only fires when the user has **explicitly** selected
-/// English or Chinese. Under `.automatic` (the default) it cannot fire — the only label available is
-/// the helper's own `detected_language_code`, which is derived from this same text by this same
-/// majority rule, so cross-checking it would be circular. Auto-mode language fidelity therefore
-/// rests on the model plus the real-clip corpus evidence, not on this check.
+/// Scope and limits (see the F32 log): it only fires when the user has **explicitly** selected a
+/// language. It compares scripts, Han characters or not, so a German, French or Italian pin (F1099)
+/// is checked only against Mandarin text — German read back as English passes, because nothing here
+/// can tell two Latin-script languages apart. Under `.automatic` (the default) it cannot fire — the
+/// only label available is the helper's own `detected_language_code`, which is derived from this
+/// same text by this same majority rule, so cross-checking it would be circular. Auto-mode language
+/// fidelity therefore rests on the model plus the real-clip corpus evidence, not on this check.
 public enum TranscriptLanguage: Sendable, Equatable {
     case english
     case chinese
@@ -91,16 +93,21 @@ extension WhisperLanguage {
     /// still reported for a meeting that was detected rather than pinned.
     ///
     /// The stored value is what the engine returned, spelled either way: Whisper has stored an ISO
-    /// code ("en", "zh") or a name ("English", "Chinese"); Qwen's helper stores "en"/"zh". Both map,
+    /// code ("en", "zh") or a name ("English", "Chinese"); Qwen's helper stores the code. Both map,
     /// and which spelling means what is not read into — nothing here depends on it. Anything else —
     /// nil, empty, or a language this app does not offer — is `.automatic`, and the advisory stays
-    /// silent.
+    /// silent. Matched against `allCases`, so German, French and Italian (F1099) map without a second
+    /// table to keep in step.
     public init(storedLanguageCode code: String?) {
-        switch code?.lowercased() {
-        case "en", "english": self = .english
-        case "zh", "chinese": self = .chinese
-        default: self = .automatic
+        guard let code, !code.isEmpty else {
+            self = .automatic
+            return
         }
+        self = WhisperLanguage.allCases.first { language in
+            [language.isoCode, language.commandLineValue].contains {
+                $0?.caseInsensitiveCompare(code) == .orderedSame
+            }
+        } ?? .automatic
     }
 }
 
@@ -121,16 +128,13 @@ public enum LanguageConsistency {
     ///
     /// Worded without F32's "You selected …": nobody selected this language for this re-run, it
     /// came from the meeting.
+    ///
+    /// Names the meeting's own language — "French", not the script's "English" (F1099).
     public static func segmentRerunWarning(meetingLanguage: WhisperLanguage, replacementText: String) -> String? {
-        let expected: TranscriptLanguage
-        switch meetingLanguage {
-        case .automatic: return nil
-        case .english: expected = .english
-        case .chinese: expected = .chinese
-        }
-        guard let actual = TranscriptLanguage.dominant(of: replacementText), actual != expected else { return nil }
+        guard let expected = meetingLanguage.script, let expectedName = meetingLanguage.spokenName,
+              let actual = TranscriptLanguage.dominant(of: replacementText), actual != expected else { return nil }
         return "The re-transcribed line reads as \(displayName(actual)), but this meeting was transcribed as "
-            + "\(displayName(expected)). Check the new line against the audio — the recording is unchanged."
+            + "\(expectedName). Check the new line against the audio — the recording is unchanged."
     }
 
     private static func displayName(_ language: TranscriptLanguage) -> String {
@@ -140,23 +144,15 @@ public enum LanguageConsistency {
     /// A plain-language advisory when an explicitly requested language disagrees with the
     /// transcript's dominant script (F32). Returns `nil` for `.automatic` (no user-stated intent to
     /// contradict — see the type doc), when the scripts match, or when the text is empty.
+    ///
+    /// A German, French or Italian pin (F1099) is checked by script like the others: it is flagged when
+    /// the transcript reads as Mandarin, and named as the language the user chose.
     public static func mismatchWarning(requested: WhisperLanguage, transcript: String) -> String? {
-        let expected: TranscriptLanguage
-        let requestedName: String
-        switch requested {
-        case .automatic:
-            return nil
-        case .english:
-            expected = .english
-            requestedName = "English"
-        case .chinese:
-            expected = .chinese
-            requestedName = "Mandarin"
-        }
-        guard let actual = TranscriptLanguage.dominant(of: transcript), actual != expected else {
+        guard let expected = requested.script, let requestedName = requested.spokenName,
+              let actual = TranscriptLanguage.dominant(of: transcript), actual != expected else {
             return nil
         }
-        let actualName = actual == .chinese ? "Mandarin" : "English"
+        let actualName = displayName(actual)
         return "You selected \(requestedName), but this transcript reads as \(actualName). "
             + "The recording is unchanged — re-transcribe with the correct language if the audio was "
             + "\(requestedName)."

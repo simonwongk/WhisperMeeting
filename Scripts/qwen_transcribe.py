@@ -5,6 +5,7 @@ import argparse
 import gc
 import json
 import os
+import re
 import sys
 from types import SimpleNamespace
 
@@ -168,16 +169,72 @@ def _cjk_is_majority(text: str) -> bool:
     return total > 0 and cjk * 2 > total
 
 
+# F1099: the languages the app can pin, by the name it sends (`WhisperLanguage.commandLineValue`), and the
+# ISO 639-1 code it stores. Every one is in the installed model's and the forced aligner's
+# `support_languages` (their `config.json`), and mlx-audio 0.3.1 matches the name case-insensitively
+# (`qwen3_asr.py:852-856`). The aligner tokenizes German, French and Italian exactly as English — only
+# Japanese, Korean and Chinese take another path (`qwen3_forced_aligner.py:256-266`) — so naming them
+# changes the label, not the timings.
+PINNED_LANGUAGE_CODES = {
+    "English": "en",
+    "Chinese": "zh",
+    "German": "de",
+    "French": "fr",
+    "Italian": "it",
+}
+
+
 def alignment_language(text: str, requested: str) -> str:
     """Language handed to the forced aligner for a single chunk's text.
 
-    Honor an explicit request; otherwise choose by the MAJORITY script (F155). The prior rule flagged
-    any CJK scalar as Chinese, so an English-dominant chunk that mentions one Chinese name or term was
-    aligned with the Chinese model and got worse word timings.
+    Honor an explicit request the app can make (F1099: German, French and Italian as well as English
+    and Chinese); otherwise choose by the MAJORITY script (F155). The prior rule flagged any CJK scalar
+    as Chinese, so an English-dominant chunk that mentions one Chinese name or term was aligned with the
+    Chinese model and got worse word timings.
     """
-    if requested in {"English", "Chinese"}:
+    if requested in PINNED_LANGUAGE_CODES:
         return requested
     return "Chinese" if _cjk_is_majority(text) else "English"
+
+
+# F1099: words that are common in one of the app's Latin-script languages and not a word in the other
+# three. Overlaps were left out on purpose — "la" and "le" (French and Italian), "il" (French "he"),
+# "non", "qui", "des" and "du" (each a word in two of the four), "was" (German "what").
+_FUNCTION_WORDS = {
+    "en": frozenset("the and is are to of that you we it this with for have be not what but they".split()),
+    "de": frozenset("der die das und ist nicht ich wir sie mit den dem ein eine zu auf auch es sind wie "
+                    "für noch aber".split()),
+    "fr": frozenset("les et est je nous vous pas une pour dans que sur avec sont mais au".split()),
+    "it": frozenset("che di per sono una della del con gli anche questo nel alla ho mi ci".split()),
+}
+
+
+def latin_language_code(text: str) -> str:
+    """``de``, ``fr`` or ``it`` when a Latin-script transcript is clearly in that language, else ``en``.
+
+    mlx-audio 0.3.1 has no language detection (`qwen3_asr.py:861` always writes ``language <name>``
+    into the prompt), so under ``auto`` the helper only knew Han from not-Han and labelled a German
+    meeting ``en`` — which the summary prompt then states as the transcript's language. This counts
+    each language's function words and names the winner only when it is clear: at least five hits and
+    twice the runner-up. Anything less — a short clip, an English meeting quoting a German sentence, a
+    language the app does not offer — stays ``en``, the label every such transcript had before."""
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    counts = {code: sum(word in vocabulary for word in words) for code, vocabulary in _FUNCTION_WORDS.items()}
+    ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)
+    (best, best_count), (_, runner_up) = ranked[0], ranked[1]
+    if best != "en" and best_count >= 5 and best_count >= 2 * runner_up:
+        return best
+    return "en"
+
+
+def result_language_code(requested: str, text: str) -> "str | None":
+    """The transcript's stored language code: the pin's code; under ``auto``, ``zh`` by the script
+    rule and otherwise the Latin-script language `latin_language_code` can name; and None for a
+    request the app never makes (F1099)."""
+    if requested == "auto":
+        code = detected_language_code(text)
+        return latin_language_code(text) if code == "en" else code
+    return PINNED_LANGUAGE_CODES.get(requested)
 
 
 def detected_language_code(text: str) -> str:
@@ -692,17 +749,9 @@ def main() -> int:
         args.language,
     )
 
-    language_code = None
-    if args.language == "English":
-        language_code = "en"
-    elif args.language == "Chinese":
-        language_code = "zh"
-    elif args.language == "auto":
-        language_code = detected_language_code(text)
-
     payload = {
         "text": text,
-        "language": language_code,
+        "language": result_language_code(args.language, text),
         "alignedItems": aligned_items,
         "alignmentWarning": alignment_warning or chunk_warning,
     }

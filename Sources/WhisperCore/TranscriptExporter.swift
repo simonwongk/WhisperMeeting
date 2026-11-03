@@ -522,9 +522,10 @@ public enum TranscriptExporter {
     /// name and code map alike; Mandarin adds its script only when the text says which one it is.
     /// Any other detected code is passed on only if it is shaped like a language subtag.
     private static func htmlLanguageTag(_ request: TranscriptExportRequest) -> String? {
-        switch WhisperLanguage(storedLanguageCode: request.languageCode) {
-        case .english:
-            return "en"
+        let language = WhisperLanguage(storedLanguageCode: request.languageCode)
+        switch language {
+        case .english, .german, .french, .italian:
+            return language.isoCode
         case .chinese:
             return ScriptDrift.form(of: request.transcriptText)?.rawValue ?? "zh"
         case .automatic:

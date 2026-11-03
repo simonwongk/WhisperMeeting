@@ -265,3 +265,26 @@ private extension Array where Element: Equatable {
         }
     }
 }
+
+// F1099 — the installed Qwen3-ASR model and its forced aligner both list German, French and Italian in
+// `support_languages` (their `config.json`), and mlx-audio 0.3.1 matches the name case-insensitively
+// into the prompt (`qwen3_asr.py:852-861`). The helper's own handling is pinned by
+// `Scripts/tests/test_qwen_transcribe.py`.
+@Test("A German, French or Italian meeting is sent to Qwen with that language named (F1099)")
+func qwenClientPinsGermanFrenchAndItalian() async throws {
+    for (language, name) in [(WhisperLanguage.german, "German"), (.french, "French"), (.italian, "Italian")] {
+        let fixture = try QwenClientFixture()
+        defer { fixture.remove() }
+        let client = QwenASRClient(
+            pythonExecutableURL: fixture.pythonURL,
+            helperScriptURL: fixture.helperURL,
+            modelDirectory: fixture.modelDirectory,
+            alignerDirectory: fixture.alignerDirectory
+        )
+        _ = try await client.transcribe(recordingAt: fixture.audioURL, language: language)
+        let arguments = try String(contentsOf: fixture.argumentsURL, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        #expect(arguments.containsSubsequence(["--language", name]))
+    }
+}

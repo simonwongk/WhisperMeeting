@@ -96,6 +96,81 @@ class AlignmentLanguageTests(unittest.TestCase):
         self.assertEqual(qwen.alignment_language("我们讨论了历史", "English"), "English")
 
 
+class PinnedLatinLanguageTests(unittest.TestCase):
+    """F1099 — German, French and Italian can be pinned. The installed model and forced aligner both list
+    all three in `support_languages`; the helper used to honour only English and Chinese, so a pinned
+    German meeting was aligned as English and stored as `en`."""
+
+    def test_the_aligner_is_given_the_pinned_language(self):
+        for name in ("German", "French", "Italian"):
+            self.assertEqual(qwen.alignment_language("Guten Morgen zusammen", name), name)
+
+    def test_a_pin_still_wins_over_the_text_script(self):
+        # As for English and Chinese: an explicit request is honoured regardless of the chunk's script.
+        self.assertEqual(qwen.alignment_language("我们讨论了历史", "German"), "German")
+
+    def test_an_unknown_request_falls_back_to_the_script_rule(self):
+        # Never hand the aligner a name it does not list; the script rule is the safe answer.
+        self.assertEqual(qwen.alignment_language("hello world", "Klingon"), "English")
+        self.assertEqual(qwen.alignment_language("我们讨论了历史", "Klingon"), "Chinese")
+
+    def test_a_pinned_language_is_stored_as_its_code(self):
+        cases = {"English": "en", "Chinese": "zh", "German": "de", "French": "fr", "Italian": "it"}
+        for name, code in cases.items():
+            self.assertEqual(qwen.result_language_code(name, "Guten Morgen zusammen"), code)
+
+    def test_automatic_still_labels_by_script(self):
+        self.assertEqual(qwen.result_language_code("auto", "我们讨论了太极拳的历史和哲学"), "zh")
+        self.assertEqual(qwen.result_language_code("auto", "hello world"), "en")
+
+    def test_an_unknown_request_is_not_labelled(self):
+        self.assertIsNone(qwen.result_language_code("Klingon", "hello world"))
+
+
+class AutomaticLatinLanguageTests(unittest.TestCase):
+    """F1099 — under Automatic, a German, French or Italian transcript was labelled `en`: mlx-audio 0.3.1
+    has no language detection, and the script rule only tells Han from not-Han. Measured on synthetic
+    clips: the text itself came back in the right language (German, French and Italian identical or
+    one comma apart from the pinned run), only the label was wrong — and the label is what the
+    summary prompt is told the transcript's language is."""
+
+    GERMAN = ("Guten Morgen zusammen, danke, dass ihr dabei seid. Fangen wir mit den Quartalszahlen an. "
+              "Der Umsatz ist im Vergleich zum letzten Quartal um 12% gestiegen.")
+    FRENCH = ("Bonjour à tous, merci d'être là. Commençons par les chiffres du trimestre. Les ventes ont "
+              "augmenté de 12% par rapport au trimestre dernier, et nous attendons une décision.")
+    ITALIAN = ("Buongiorno a tutti, grazie per essere qui. Cominciamo con i numeri del trimestre. Le "
+               "vendite sono cresciute del 12% rispetto al trimestre scorso, e abbiamo anche bisogno di aiuto.")
+    ENGLISH = ("Good morning everyone, thanks for joining. Let's start with the quarterly numbers. Sales "
+               "grew by 12% compared to last quarter, and we expect a decision by Friday.")
+
+    def test_a_latin_transcript_is_labelled_with_its_language(self):
+        self.assertEqual(qwen.result_language_code("auto", self.GERMAN), "de")
+        self.assertEqual(qwen.result_language_code("auto", self.FRENCH), "fr")
+        self.assertEqual(qwen.result_language_code("auto", self.ITALIAN), "it")
+        self.assertEqual(qwen.result_language_code("auto", self.ENGLISH), "en")
+
+    def test_too_little_to_tell_stays_en(self):
+        # The label every Latin-script transcript had before: a guess is not better than it.
+        self.assertEqual(qwen.result_language_code("auto", "Okay."), "en")
+        self.assertEqual(qwen.result_language_code("auto", "Danke"), "en")
+        self.assertEqual(qwen.result_language_code("auto", ""), "en")
+
+    def test_a_language_the_app_does_not_offer_stays_en(self):
+        self.assertEqual(qwen.result_language_code("auto", "Buenos días a todos, gracias por venir hoy."), "en")
+
+    def test_an_english_meeting_that_quotes_some_german_is_english(self):
+        text = self.ENGLISH + " The German team wrote: Der Umsatz ist gestiegen."
+        self.assertEqual(qwen.result_language_code("auto", text), "en")
+
+    def test_a_mandarin_transcript_is_still_zh(self):
+        self.assertEqual(qwen.result_language_code("auto", "我们的 deadline 是这个星期五。"), "zh")
+
+    def test_the_script_label_is_unchanged(self):
+        # `detected_language_code` is the Han/not-Han rule the Swift side mirrors token for token
+        # (F468); the language refinement sits on top of it and leaves it alone.
+        self.assertEqual(qwen.detected_language_code(self.GERMAN), "en")
+
+
 class BuildChunksTests(unittest.TestCase):
     """F51 — segment extraction must degrade to [] + warning on schema drift, never raise."""
 

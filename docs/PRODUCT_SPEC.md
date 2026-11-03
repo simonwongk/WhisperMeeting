@@ -15,8 +15,9 @@ post-meeting transcript in the meeting’s original language, with all speech pr
 - Run open-source speech recognition locally; do not require an API key or upload meeting audio.
   Keep OpenAI Whisper Large as the default and offer the tested Qwen3-ASR path only as an explicit
   Apple-silicon opt-in until it passes long, real-meeting validation.
-- Automatically detect English or Mandarin, with an option to select either language for a normally
-  single-language meeting.
+- Automatically detect English, Mandarin, German, French or Italian, with an option to select any of
+  them for a normally single-language meeting (German, French and Italian since F1099; dictation stays
+  English and Mandarin).
 - Preserve the original spoken language by using the `transcribe` task, never automatic translation.
 - Default to the multilingual `large` model for accuracy and offer `turbo` as a faster option.
 - Produce editable timestamped transcript segments. When the optional Qwen3-ASR path cannot
@@ -64,8 +65,9 @@ post-meeting transcript in the meeting’s original language, with all speech pr
 - Current multilingual model choices include `large` and `turbo`; `large` is the accuracy-first
   default.
 - `--task transcribe` returns the original spoken language.
-- Omitting `--language` enables language detection; `--language English` and `--language Chinese`
-  select a known meeting language.
+- Omitting `--language` enables language detection; `--language English`, `--language Chinese`,
+  `--language German`, `--language French` and `--language Italian` select a known meeting language
+  (the choices are `TO_LANGUAGE_CODE`'s names, title-cased: `transcribe.py:538`).
 - `--output_format json` writes text, detected language, and timestamped segments.
 - `--initial_prompt` supports custom vocabulary and proper nouns; `--carry_initial_prompt True`
   applies it across decode windows.

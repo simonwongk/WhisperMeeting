@@ -26,8 +26,9 @@ dictations stay on your Mac — unless you switch on one of the two opt-in featu
   the app warns you while recording if either goes silent, an interrupted recording is found again
   on the next launch, and no recording or meeting is deleted without asking you first.
 - **Accurate, in your language.** Meetings are transcribed after they end, with a full-size model,
-  from the finished recording. English and Mandarin are both supported, and a transcript always
-  stays in the language that was spoken — it is never translated.
+  from the finished recording. English, Mandarin, German, French and Italian are supported, and a
+  transcript always stays in the language that was spoken — it is never translated. (Dictation is
+  English and Mandarin.)
 
 ## What you can do
 
@@ -64,7 +65,7 @@ dictations stay on your Mac — unless you switch on one of the two opt-in featu
 
 - **Choose the speech engine** in Settings: *Whisper Large* (the default, best established),
   *Whisper Turbo* (faster), or *Qwen3-ASR 1.7B* (fast and accurate, Apple silicon). Set the meeting
-  language to *Detect automatically*, *English* or *Chinese (Mandarin)*.
+  language to *Detect automatically*, *English*, *Chinese (Mandarin)*, *German*, *French* or *Italian*.
 - **Read along with the audio.** Click any line to move the player there, let the transcript follow
   the playback, and find words with *Find in transcript*.
 - **Edit** any line, or right-click it to copy it (with or without its timestamp), re-transcribe

@@ -343,7 +343,9 @@ final class DictationController: ObservableObject {
         )
         enabled = defaults.bool(forKey: Self.enabledKey)
         hotkey = (try? JSONDecoder().decode(DictationHotkey.self, from: defaults.data(forKey: Self.hotkeyKey) ?? Data())) ?? .rightOption
-        language = WhisperLanguage(rawValue: defaults.string(forKey: Self.languageKey) ?? "") ?? .automatic
+        // F1099: a meeting-only language (German, French, Italian) is never a dictation choice.
+        language = WhisperLanguage(rawValue: defaults.string(forKey: Self.languageKey) ?? "")
+            .flatMap { WhisperLanguage.dictationCases.contains($0) ? $0 : nil } ?? .automatic
         autoPaste = defaults.object(forKey: Self.autoPasteKey) as? Bool ?? true
         useVocabulary = defaults.object(forKey: Self.useVocabularyKey) as? Bool ?? true
         // F847: the user's choice, else the Mac's preferred language — but never the host's in a
