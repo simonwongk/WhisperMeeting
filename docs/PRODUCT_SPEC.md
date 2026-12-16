@@ -30,6 +30,10 @@ post-meeting transcript in the meeting’s original language, with all speech pr
   (Apple silicon) produces the summary with no API key and nothing uploaded. The one optional cloud
   path is a Claude summary — it is opt-in, requires a user-saved API key plus an explicit, confirmed
   Summarize press, sends only the completed transcript, and never changes the recording or transcript.
+- Other programs on the Mac may use the on-device models through `WhisperMeet --mcp`, a Model
+  Context Protocol server on stdio (F1101). It reads only the files and text the calling program
+  hands it, never the meeting library, dictation log or settings, and it refuses a model that is not
+  on disk instead of starting a download.
 - Store recordings and transcripts locally and provide meeting history, editing, copying, export,
   cancellation, and recovery after interruption.
 - Treat recorded audio as the source of truth: transcription failures and transcription cancellation

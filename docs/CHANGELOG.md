@@ -9,6 +9,21 @@ recording is the source of truth; speaker labels only as explicit local anonymou
 identity claim; original language only) are preserved. Entries written before 2026-09-13 were made
 while the invariant read "no diarization"; see `PRODUCT_SPEC.md` for the amended boundary.
 
+## Feature — other AI agents can use the on-device models, 2026-12-15 (F1101)
+
+The user asked whether other AI agents could call WhisperMeet's local models; none could. `WhisperMeet --mcp` is now a
+Model Context Protocol server on stdio, registered once with
+`claude mcp add whispermeet -- /Applications/WhisperMeet.app/Contents/MacOS/WhisperMeet --mcp`
+(or the same with `codex mcp add`). It offers four tools: `transcribe_audio` (Whisper Large, Whisper Turbo or Qwen3-ASR on
+a file the agent names), `summarize_text`, `ask_local_model` (Gemma 3 4B, kept loaded for five minutes after its last
+answer) and `local_models_status`. It reads only what the agent hands it, never the library, refuses a model that is not on
+disk rather than downloading it, and runs one job at a time in each agent's copy of the server. Verified with a real stdio
+session against the installed Qwen3-ASR and Gemma models, and Claude Code 2.1.337 connected to it and listed the tools.
+Not yet run against a real Whisper model, because neither checkpoint is fully downloaded on this Mac (F1102). An
+independent review before merge found ten problems, among them a request split at a Unicode line separator and a cancel
+that did not stop the language model; all are fixed or filed. The newer stateless protocol revision (F1103), progress and
+output size for long transcriptions (F1104) and cancelling during the mixing step (F1105) are filed.
+
 ## Maintenance cycle — one ticket at a time: 67 closed, 2026-10-21 to 2026-10-22
 
 One session (whisper-1f) worked the board after Wave 8 one ticket at a time, each test-first, gated in its own worktree, pushed and

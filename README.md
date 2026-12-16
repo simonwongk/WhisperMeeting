@@ -161,6 +161,35 @@ dictations stay on your Mac — unless you switch on one of the two opt-in featu
 - **Show Recording in Finder** on any meeting takes you to its files. See
   [docs/RECOVERY.md](docs/RECOVERY.md) for what the app does after a crash or a damaged file.
 
+### Use the on-device models from other AI agents
+
+AI tools on your Mac that speak the Model Context Protocol (MCP), such as Claude Code, Codex or Cursor,
+can use WhisperMeet's on-device models. Register WhisperMeet once:
+
+```bash
+claude mcp add whispermeet -- /Applications/WhisperMeet.app/Contents/MacOS/WhisperMeet --mcp
+```
+
+```bash
+codex mcp add whispermeet -- /Applications/WhisperMeet.app/Contents/MacOS/WhisperMeet --mcp
+```
+
+For any other client, the server is that program with the argument `--mcp`, over stdio. The agent
+gets four tools:
+
+| Tool | What it does |
+|---|---|
+| `transcribe_audio` | Transcribes an audio or video file the agent names, with Whisper Large, Whisper Turbo or Qwen3-ASR, in the language spoken |
+| `summarize_text` | A summary, key points and action items for a transcript or any other text |
+| `ask_local_model` | Sends a prompt to the on-device language model (Gemma 3 4B) and returns its reply |
+| `local_models_status` | Says which models are installed |
+
+It reads only the files and text the agent hands it, never your meetings, and it does not download
+models: install each one in WhisperMeet first. Each agent that connects starts its own copy of the
+server, which runs one job at a time and keeps the language model loaded for five minutes after its last
+answer. The models share your Mac's GPU with WhisperMeet's own dictation, so dictating while an agent's
+job runs is slower.
+
 ## Privacy, in plain words
 
 | What | Where it goes |
@@ -171,6 +200,7 @@ dictations stay on your Mac — unless you switch on one of the two opt-in featu
 | Claude summaries (off by default) | Only the transcript you choose, only after you save a key and confirm |
 | Import from a Link (off by default) | The site you link to sees the download request |
 | Copy AI Prompt (Business Vocabulary) | Copies a prompt for you to paste elsewhere — the app sends nothing |
+| AI agents you connect with `WhisperMeet --mcp` | Get back only the answers to the files and text they send; an agent that runs in the cloud passes them on to its own provider |
 
 ## Speaker labels
 

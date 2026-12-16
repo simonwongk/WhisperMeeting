@@ -375,6 +375,8 @@ struct PersistedWireFormatTests {
             "Sources/WhisperCore/DictationProtocol.swift": "DictationHotkey — dictationHotkeyEncodesAndReloadsEveryStoredField",
             "Sources/WhisperCore/RecordingHealthMonitor.swift": "RecordingHealthReport — through everyStoredFieldIsEncoded (F304, F777); RecordingHealthStatus is a single value",
             "Sources/WhisperCore/RecordingSessionSidecar.swift": "RecordingSession — recordingSessionEncodesAndReloadsEveryStoredField",
+            // F1101: not persisted — the MCP server's JSON-RPC value, never written to the library.
+            "Sources/WhisperCore/JSONValue.swift": "JSONValue — jsonValueRoundTripsEveryCase",
         ]
         let root = SourceAssertion.repositoryRoot.standardizedFileURL.path + "/"
         var found: Set<String> = []

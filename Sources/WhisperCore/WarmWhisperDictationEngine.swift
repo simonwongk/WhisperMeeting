@@ -705,7 +705,11 @@ public final class WarmRefineEngine: DictationRefineEngine, @unchecked Sendable 
     private static let readyTimeout: TimeInterval = 300
     /// The caller (`DictationRefiner`) enforces the user-facing budget; this watchdog only stops a
     /// wedged child from hanging the serial queue forever.
-    private static let replyTimeout: TimeInterval = 30
+    public static let defaultReplyTimeout: TimeInterval = 30
+    /// How long `refine` waits for its reply. Dictation keeps the default; `WhisperMeet --mcp` asks
+    /// longer questions of the same helper and passes its own (F1101). The prime and `touch` are
+    /// short warm-up requests and keep the default.
+    let replyTimeout: TimeInterval
 
     /// F203: a tiny request sent once per child process at warm-up, carrying the real base system
     /// prompt (Swift stays the prompt's source of truth), so the helper's persistent prompt cache
@@ -713,11 +717,15 @@ public final class WarmRefineEngine: DictationRefineEngine, @unchecked Sendable 
     private let primePrompt: String?
     private var primed = false
 
-    public init(python: URL, script: URL, modelDirectory: URL, primePrompt: String? = nil) {
+    public init(
+        python: URL, script: URL, modelDirectory: URL, primePrompt: String? = nil,
+        replyTimeout: TimeInterval = WarmRefineEngine.defaultReplyTimeout
+    ) {
         self.python = python
         self.script = script
         self.modelDirectory = modelDirectory
         self.primePrompt = primePrompt
+        self.replyTimeout = replyTimeout
     }
 
     public func warmUp() async throws {
@@ -750,7 +758,7 @@ public final class WarmRefineEngine: DictationRefineEngine, @unchecked Sendable 
                     to: stdin
                 )
             }
-            _ = try readLine(timeout: Self.replyTimeout)
+            _ = try readLine(timeout: Self.defaultReplyTimeout)
         } catch {
             // Prime is an optimization; a failure must not fail warm-up or the dictation itself.
         }
@@ -769,7 +777,7 @@ public final class WarmRefineEngine: DictationRefineEngine, @unchecked Sendable 
             if let stdin = self.stdin {
                 try ThrowingFileHandleIO.write(try DictationWireProtocol.encodeLine(request), to: stdin)
             }
-            _ = try self.readLine(timeout: Self.replyTimeout)
+            _ = try self.readLine(timeout: Self.defaultReplyTimeout)
         }
     }
 
@@ -785,7 +793,7 @@ public final class WarmRefineEngine: DictationRefineEngine, @unchecked Sendable 
                     to: stdin
                 )
             }
-            let line = try self.readLine(timeout: Self.replyTimeout)
+            let line = try self.readLine(timeout: self.replyTimeout)
             let response = try JSONDecoder().decode(RefineResponse.self, from: line)
             if let error = response.error {
                 throw SummarizerError.helperFailed(error)

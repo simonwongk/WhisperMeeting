@@ -28,6 +28,11 @@ enum WhisperMeetLauncher {
                 logURL: log, since: DictationRefineReportCommand.since(in: CommandLine.arguments)
             )
         }
+        // F1101: `WhisperMeet --mcp` serves the on-device models to other AI agents over stdio. Headless
+        // like the two branches above, and it never opens the library.
+        if MCPCommand.isRequested(in: CommandLine.arguments) {
+            MCPCommand.runAndExit()
+        }
         // F1089: the launch's timings, and the main thread watched for stalls in its first minutes.
         ResponsivenessLog.launchBegan = ResponsivenessLog.now()
         ResponsivenessLog.watchMainThread()
