@@ -319,7 +319,7 @@ public struct LocalModelToolbox: MCPToolProvider {
             await engines.releaseResident()
             return try await engines.transcribe(url, choice.engine, language)
         }
-        return Self.formatTranscription(result, engineName: choice.name, engineLabel: choice.label)
+        return Self.formatTranscription(result, engineLabel: choice.label)
     }
 
     private func summarize(_ arguments: [String: JSONValue]) async throws -> MCPToolResult {
@@ -503,6 +503,9 @@ public struct LocalModelToolbox: MCPToolProvider {
             "summarizer": .bool(status.summarizer),
             "chat": .bool(status.chat),
             "downloader": .bool(status.downloader && status.ffmpeg),
+            // The same lines, for a client that shows only the structured part (F1114): a bare
+            // `false` cannot say "needs FFmpeg" or "not downloaded".
+            "report": .string(lines.joined(separator: "\n")),
         ])
     }
 
@@ -630,7 +633,7 @@ public struct LocalModelToolbox: MCPToolProvider {
 
     // MARK: - Results
 
-    private static func formatTranscription(_ result: TranscriptionResult, engineName: String, engineLabel: String) -> MCPToolResult {
+    private static func formatTranscription(_ result: TranscriptionResult, engineLabel: String) -> MCPToolResult {
         var header = ["Engine: \(engineLabel)"]
         if let language = result.languageCode { header.append("Language: \(language)") }
         if let duration = result.audioDuration, duration.isFinite, duration > 0 {
@@ -641,18 +644,12 @@ public struct LocalModelToolbox: MCPToolProvider {
         let timed = TranscriptFormatter.timestamped(result.segments)
         text += "\n\n" + (timed.isEmpty ? result.text.trimmingCharacters(in: .whitespacesAndNewlines) : timed)
 
-        // The transcript goes out once, in the text above. A client caps a tool's output (Claude
-        // Code at 25,000 tokens by default), so the structured content only describes it.
-        let duration: JSONValue = result.audioDuration.flatMap { $0.isFinite ? .double($0) : nil } ?? .null
-        let segmentCount = result.segments.filter {
-            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }.count
-        return .success(text, structured: [
-            "engine": .string(engineName),
-            "language": result.languageCode.map(JSONValue.string) ?? .null,
-            "durationSeconds": duration,
-            "segmentCount": .int(segmentCount),
-            "warning": result.alignmentWarning.map(JSONValue.string) ?? .null,
-        ])
+        // Text only (F1114). A client may show only `structuredContent` when a result has it — the
+        // spec expects the text to be that JSON, serialized — and Claude Code inside Claude Desktop
+        // did, so a structured part that described the transcript without carrying it hid every
+        // word. Carrying it there as well would send it twice against a client's output cap (Claude
+        // Code: 25,000 tokens by default). The header line already says the engine, language and
+        // length.
+        return .success(text)
     }
 }

@@ -9,6 +9,17 @@ recording is the source of truth; speaker labels only as explicit local anonymou
 identity claim; original language only) are preserved. Entries written before 2026-09-13 were made
 while the invariant read "no diarization"; see `PRODUCT_SPEC.md` for the amended boundary.
 
+## Fix — an agent's transcription came back without its words, 2026-12-19 (F1114)
+
+After Claude Desktop was restarted with `download_media`, the Claude Code session inside it downloaded a test video and
+transcribed it, but got back only `{"engine":"qwen3-asr","language":"en","segmentCount":3,…}`. `transcribe_audio` sent
+the transcript as text, next to a structured part that only described it. That client shows only the structured part
+when there is one, and the MCP spec allows this, because it expects the text to be that same JSON. `transcribe_audio`
+now sends only the text, with its header line naming the engine, language and length, so every client shows the
+transcript, and it is still sent once, which matters for a client's output cap. `local_models_status` adds its report
+lines to its structured part, so "needs FFmpeg" is not reduced to `false`. `summarize_text` and `download_media`
+already carried everything in both parts.
+
 ## Feature — agents can download a video into a folder they choose, 2026-12-18 (F1108)
 
 Claude Desktop, connected to `WhisperMeet --mcp`, told the user it had no way to download a video. The user asked for the

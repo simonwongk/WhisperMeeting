@@ -221,7 +221,7 @@ func transcribeRefusesMissingModels() async throws {
     }
 }
 
-@Test("transcribe_audio sends the transcript once, as timestamped lines; structured content only describes it (F1101)")
+@Test("transcribe_audio sends the transcript once, as timestamped text, and no structured content beside it (F1101, F1114)")
 func transcribeFormatsTheResult() async throws {
     let audio = try audioFile()
     defer { try? FileManager.default.removeItem(at: audio) }
@@ -233,14 +233,12 @@ func transcribeFormatsTheResult() async throws {
     00:00  Hello there.
     01:01  General Kenobi.
     """)
-    // The transcript is sent once, in the text. Structured content carries only what describes it:
-    // a client caps a tool's output (Claude Code at 25,000 tokens by default), and a second or third
-    // copy of an hour's transcript is what would push it over.
-    let structured = try #require(result.structuredContent)
-    let expected: [String: JSONValue] = [
-        "engine": "whisper-large", "language": "en", "durationSeconds": .double(65.4), "segmentCount": 2, "warning": .null,
-    ]
-    #expect(structured == expected)
+    // No structured content at all (F1114). A client may show only `structuredContent` when a result
+    // has it — the spec expects the text to be that JSON, serialized — and Claude Code inside Claude
+    // Desktop did: it returned `{"segmentCount":3,…}` and no words. Describing the transcript there
+    // without carrying it is what lost it, and carrying it there too would send an hour's transcript
+    // twice against a client's output cap (Claude Code: 25,000 tokens by default).
+    #expect(result.structuredContent == nil)
 }
 
 @Test("transcribe_audio keeps the whole text and says why when there are no timestamps (F1101)")
@@ -259,8 +257,7 @@ func transcribeWithoutTimestampsKeepsText() async throws {
 
     你好，世界。
     """)
-    #expect(result.structuredContent?["warning"] == "Timing is unavailable for this transcript.")
-    #expect(result.structuredContent?["durationSeconds"] == .null)
+    #expect(result.structuredContent == nil)
 }
 
 @Test("An engine failure is a tool error carrying the engine's own explanation (F1101)")
@@ -401,6 +398,8 @@ func statusReportsTheDownloader() async throws {
     let noFFmpeg = await report(downloader: true, ffmpeg: false)
     #expect(noFFmpeg.text.contains("Downloader: needs FFmpeg"))
     #expect(noFFmpeg.structuredContent?["downloader"] == false)
+    // A client that shows only the structured content still reads why (F1114).
+    #expect(noFFmpeg.structuredContent?["report"] == .string(noFFmpeg.text))
 }
 
 // MARK: - One job at a time, and the warm model released
