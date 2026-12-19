@@ -33,7 +33,9 @@ post-meeting transcript in the meeting’s original language, with all speech pr
 - Other programs on the Mac may use the on-device models through `WhisperMeet --mcp`, a Model
   Context Protocol server on stdio (F1101). It reads only the files and text the calling program
   hands it, never the meeting library, dictation log or settings, and it refuses a model that is not
-  on disk instead of starting a download.
+  on disk instead of starting a download. Its one network use is `download_media` (F1108), which
+  fetches the single video at the link the calling program gives into a folder that program names,
+  and never into the WhisperMeet data folder.
 - Store recordings and transcripts locally and provide meeting history, editing, copying, export,
   cancellation, and recovery after interruption.
 - Treat recorded audio as the source of truth: transcription failures and transcription cancellation

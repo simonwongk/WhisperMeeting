@@ -9,6 +9,25 @@ recording is the source of truth; speaker labels only as explicit local anonymou
 identity claim; original language only) are preserved. Entries written before 2026-09-13 were made
 while the invariant read "no diarization"; see `PRODUCT_SPEC.md` for the amended boundary.
 
+## Feature — agents can download a video into a folder they choose, 2026-12-18 (F1108)
+
+Claude Desktop, connected to `WhisperMeet --mcp`, told the user it had no way to download a video. The user asked for the
+app's downloader to be offered too, with video and a folder of their choosing. `download_media` takes a link and an optional
+folder (absolute or `~/`, created if missing, `~/Downloads` by default) and saves one video as an MP4. It asks yt-dlp for
+H.264 with AAC, because yt-dlp's own first choice for a YouTube clip was AV1 with Opus, which QuickTime does not play.
+`audio_only` saves just the sound as M4A. The tool returns the saved path, which `transcribe_audio` accepts. It refuses
+playlists, channels and live streams, any folder inside WhisperMeet's data folder (also when reached through `..` or a
+symbolic link), and a Mac without the downloader or FFmpeg, saying how to install them. It does not wait behind a model
+job. Verified through a real stdio session against the release build on a 19-second YouTube clip. The video came back
+as H.264 with AAC, which AVFoundation reports playable, in 4.7 s; the M4A came back in 3.9 s. Qwen3-ASR then transcribed
+the saved MP4. An
+independent review found two problems, both fixed. The first format choice ranked sound before resolution, so it would
+have saved YouTube at 360p whenever a 360p file with its own sound was offered; it now keeps 1080p, checked with yt-dlp's
+own sorter. yt-dlp also expands `$NAME` in a folder path, so such a folder is refused, and the saved file's location is
+checked after every download. Filed:
+yt-dlp warns that it has no JavaScript runtime for YouTube (F1109), no progress is reported during a long download
+(F1110), and a cancelled download may leave partial files in the folder (F1111).
+
 ## Feature — other AI agents can use the on-device models, 2026-12-15 (F1101)
 
 The user asked whether other AI agents could call WhisperMeet's local models; none could. `WhisperMeet --mcp` is now a

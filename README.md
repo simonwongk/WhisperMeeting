@@ -175,19 +175,22 @@ codex mcp add whispermeet -- /Applications/WhisperMeet.app/Contents/MacOS/Whispe
 ```
 
 For any other client, the server is that program with the argument `--mcp`, over stdio. The agent
-gets four tools:
+gets five tools:
 
 | Tool | What it does |
 |---|---|
 | `transcribe_audio` | Transcribes an audio or video file the agent names, with Whisper Large, Whisper Turbo or Qwen3-ASR, in the language spoken |
 | `summarize_text` | A summary, key points and action items for a transcript or any other text |
 | `ask_local_model` | Sends a prompt to the on-device language model (Gemma 3 4B) and returns its reply |
-| `local_models_status` | Says which models are installed |
+| `download_media` | Downloads one video from a link (YouTube and the other sites yt-dlp supports) into the folder the agent names, `~/Downloads` if it names none: an MP4 that plays in QuickTime, or with `audio_only` just the sound as M4A |
+| `local_models_status` | Says which models are installed, and whether the downloader is |
 
 It reads only the files and text the agent hands it, never your meetings, and it does not download
-models: install each one in WhisperMeet first. Each agent that connects starts its own copy of the
-server, which runs one job at a time and keeps the language model loaded for five minutes after its last
-answer. The models share your Mac's GPU with WhisperMeet's own dictation, so dictating while an agent's
+models: install each one in WhisperMeet first. `download_media` is the one tool that uses the network,
+for the link the agent gives it. It never saves into WhisperMeet's own data folder, and its path can go
+straight to `transcribe_audio`. It needs the downloader and FFmpeg that Install Local Whisper sets up.
+Each agent that connects starts its own copy of the server. The models run one job at a time, and the
+language model stays loaded for five minutes after its last answer. The models share your Mac's GPU with WhisperMeet's own dictation, so dictating while an agent's
 job runs is slower.
 
 ## Privacy, in plain words
@@ -200,7 +203,7 @@ job runs is slower.
 | Claude summaries (off by default) | Only the transcript you choose, only after you save a key and confirm |
 | Import from a Link (off by default) | The site you link to sees the download request |
 | Copy AI Prompt (Business Vocabulary) | Copies a prompt for you to paste elsewhere — the app sends nothing |
-| AI agents you connect with `WhisperMeet --mcp` | Get back only the answers to the files and text they send; an agent that runs in the cloud passes them on to its own provider |
+| AI agents you connect with `WhisperMeet --mcp` | Get back only the answers to the files and text they send; an agent that runs in the cloud passes them on to its own provider. `download_media` fetches the link the agent gives it from that site |
 
 ## Speaker labels
 

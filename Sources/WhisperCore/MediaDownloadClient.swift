@@ -32,7 +32,7 @@ public enum MediaDownloadError: LocalizedError, Equatable {
         case .unreadableProbe:
             return "The downloader returned details this app could not read."
         case .missingOutput:
-            return "The download finished but no audio file was produced."
+            return "The download finished but no file was produced."
         case let .failed(info):
             return info.explanation
         case .stalled:
@@ -182,6 +182,41 @@ public struct MediaDownloadClient: Sendable {
             throw MediaDownloadError.missingOutput
         }
         return expected
+    }
+
+    /// Saves the video, or only its sound, into `directory` — created if missing — under a name from
+    /// its title, and returns the saved file (F1108). Unlike `download`, nothing here belongs to a
+    /// meeting: the folder is the caller's and the file is theirs to keep.
+    ///
+    /// FFmpeg is not looked for here; the caller says whether it is installed before it starts
+    /// (`LocalModelStatus.ffmpeg`), so its absence is refused with how to install it rather than
+    /// surfacing as yt-dlp's merge error.
+    public func saveCopy(url: String, into directory: URL, kind: SavedMediaKind) async throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let record = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WhisperMeet-saved-path-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: record) }
+        let runner = ProcessGroupRunner()
+        let outcome = try await Self.mappingErrors {
+            try await runner.run(
+                executableURL: executableURL,
+                arguments: MediaDownloadArguments.saveCopy(
+                    url: url, intoDirectory: directory.path, kind: kind, recordPathTo: record.path),
+                environment: Self.makeEnvironment(),
+                stallTimeout: stallTimeout
+            )
+        }
+        guard outcome.exitStatus == 0 else {
+            throw MediaDownloadError.failed(MediaDownloadFailureClassifier.classify(stderr: outcome.output))
+        }
+        // One line per file yt-dlp finished; `--no-playlist` makes that one, and the last is taken in
+        // case a site's extractor reports more.
+        guard let recorded = try? String(contentsOf: record, encoding: .utf8),
+              let line = recorded.split(separator: "\n").last.map(String.init),
+              FileManager.default.fileExists(atPath: line) else {
+            throw MediaDownloadError.missingOutput
+        }
+        return URL(fileURLWithPath: line)
     }
 
     /// Best-effort captions, pinned to `subLangs` so an auto-translated track is never fetched. Returns

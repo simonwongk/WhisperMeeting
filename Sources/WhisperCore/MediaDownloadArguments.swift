@@ -1,5 +1,10 @@
 import Foundation
 
+/// What `download_media` (F1108) saves: the video itself, or only its sound.
+public enum SavedMediaKind: String, Sendable {
+    case video, audio
+}
+
 /// The `yt-dlp` argument vectors, built purely so they are unit-tested without running anything — the
 /// `LocalWhisperClient.commandArguments` precedent (F183). Three invariants are load-bearing and each is
 /// asserted by a test:
@@ -70,6 +75,60 @@ public enum MediaDownloadArguments {
             "--",
             url,
         ]
+    }
+
+    /// A saved copy's file name: the title cut to 150 bytes, so a long title in a 3-byte script still
+    /// fits macOS's 255-byte name, then the site's id, so two videos with one title stay apart. `B`
+    /// truncates in bytes (yt-dlp README, OUTPUT TEMPLATE: "`B` = **B**ytes"); yt-dlp itself replaces
+    /// what a file name cannot hold, such as `/`.
+    public static let savedCopyFilename = "%(title).150B [%(id)s].%(ext)s"
+
+    /// Save the video itself, or only its sound, into a folder someone chose (F1108, `download_media`),
+    /// and append the saved file's final path to `pathFile`.
+    ///
+    /// - **Video** sorts formats with `-S vcodec:h264,res,acodec:aac`: H.264 or an older codec first,
+    ///   then the highest resolution, then AAC sound or older, merged into MP4. Without it, yt-dlp
+    ///   2026.12.12 chose AV1 with Opus for a YouTube clip, which QuickTime does not play. The order of
+    ///   the fields is the point: the shorter `codec:h264:m4a` ranks the sound before the resolution,
+    ///   so given YouTube's 360p H.264 file that carries its own sound it picked that over 1080p H.264
+    ///   plus separate sound (measured with yt-dlp's own sorter on a 1080p video's real format list).
+    ///   `aac` rather than `m4a` as the sound's limit, because a format labelled plain `aac` ranks above
+    ///   `mp4a` in yt-dlp's order, so the `m4a` limit put it below MP3. The cost is resolution where a
+    ///   site offers more only in newer codecs: YouTube's H.264 stops at 1080p.
+    /// - **Audio** takes the best M4A, or the best sound there is converted to M4A.
+    /// - **`--print-to-file after_move:filepath`** reports the name after merging and conversion, which
+    ///   the template alone cannot say ("Use `--print after_move:filepath` to get the name after all
+    ///   post-processing is complete"). It is the file form because `--print` implies `--quiet`,
+    ///   silencing the progress lines `ProcessGroupRunner`'s stall watch relies on, and implies
+    ///   `--simulate` for any earlier stage; `--print-to-file` implies neither (yt-dlp 2026.12.12,
+    ///   `yt_dlp/__init__.py:755-761`, where only `forceprint` sets `quiet` and `print_only`).
+    /// - **`%` is doubled** in both paths, because yt-dlp reads them as output templates, where a lone
+    ///   `%(` starts a field. A `$` cannot be escaped: yt-dlp passes both paths through
+    ///   `os.path.expandvars` (`YoutubeDL._outtmpl_expandpath`), which has no escape on macOS, so the
+    ///   caller refuses a folder that contains one.
+    ///
+    /// `--ignore-config`, `--no-playlist` and the `--` before the URL hold as for every vector here.
+    public static func saveCopy(
+        url: String, intoDirectory directory: String, kind: SavedMediaKind, recordPathTo pathFile: String
+    ) -> [String] {
+        let folder = templateLiteral(directory.hasSuffix("/") ? String(directory.dropLast()) : directory)
+        let format: [String]
+        switch kind {
+        case .video:
+            format = ["-S", "vcodec:h264,res,acodec:aac", "--merge-output-format", "mp4"]
+        case .audio:
+            format = ["-f", "bestaudio[ext=m4a]/bestaudio/best", "--extract-audio", "--audio-format", "m4a"]
+        }
+        return ["--ignore-config", "--no-playlist", "--newline"]
+            + format
+            + ["-o", "\(folder)/\(savedCopyFilename)"]
+            + ["--print-to-file", "after_move:filepath", templateLiteral(pathFile)]
+            + ["--", url]
+    }
+
+    /// A path as an output template reads it: every `%` doubled, so none starts a field.
+    static func templateLiteral(_ path: String) -> String {
+        path.replacingOccurrences(of: "%", with: "%%")
     }
 
     /// The ffmpeg options the import's audio extraction is given (`--postprocessor-args` above), as

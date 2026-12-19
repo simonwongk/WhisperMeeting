@@ -149,3 +149,125 @@ func mcpCancellingAQuestionStopsTheHelper() async throws {
     let next = await server.toolbox.call(name: "ask_local_model", arguments: ["prompt": "Hi", "max_tokens": 3])
     #expect(next.text == "[\(LocalModelToolbox.defaultSystemPrompt)] Hi /3", "\(next.text)")
 }
+
+// MARK: - download_media (F1108)
+
+/// A yt-dlp written into the library's runtime, where the app installs the real one. It answers the
+/// probe from the link (a playlist, a live stream, or one 12.5-second clip) and saves a file where
+/// `-o` says, recording its path as `--print-to-file after_move:filepath` does. Every call is
+/// appended to `calls.log` beside it.
+///
+/// It writes nothing outside `applicationSupport`, and fails instead. These tests check that the
+/// server never saves into the user's real library; the first draft of one, red before its fix, had
+/// this fake save a file there.
+private func installFakeDownloader(in applicationSupport: URL) throws -> URL {
+    let executable = MediaDownloadRuntime.managedExecutable(applicationSupport: applicationSupport)
+    try writeExecutable("""
+    #!/usr/bin/python3
+    import json, os, sys
+    args = sys.argv[1:]
+    url = args[-1]
+    open(os.path.join(os.path.dirname(sys.argv[0]), "calls.log"), "a").write(" ".join(args) + "\\n")
+    if "--dump-single-json" in args:
+        if "playlist" in url:
+            print(json.dumps({"_type": "playlist", "title": "A list"}))
+        else:
+            print(json.dumps({"_type": "video", "title": "Fake clip", "duration": 12.5, "is_live": "live" in url}))
+        sys.exit(0)
+    template = args[args.index("-o") + 1].replace("%%", "%")
+    record = args[args.index("after_move:filepath") + 1].replace("%%", "%")
+    folder = os.path.realpath(os.path.dirname(template))
+    if not folder.startswith(os.path.realpath(\(applicationSupport.path.debugDescription)) + "/"):
+        sys.stderr.write("ERROR: fake downloader refuses to write outside its test folder: " + folder + "\\n")
+        sys.exit(1)
+    extension = "m4a" if "--extract-audio" in args else "mp4"
+    path = os.path.join(folder, "Fake clip [abc]." + extension)
+    open(path, "wb").write(b"media")
+    open(record, "a").write(path + "\\n")
+    """, to: executable)
+    return executable.deletingLastPathComponent().appendingPathComponent("calls.log")
+}
+
+@Test("The status reports the library's downloader, and FFmpeg as the app finds it (F1108)")
+func mcpStatusReportsTheDownloader() throws {
+    let library = try temporaryLibrary()
+    defer { try? FileManager.default.removeItem(at: library) }
+    #expect(MCPCommand.modelStatus(applicationSupport: library).ffmpeg == (MediaDownloadRuntime.findFFmpeg() != nil))
+    _ = try installFakeDownloader(in: library)
+    #expect(MCPCommand.modelStatus(applicationSupport: library).downloader)
+}
+
+@Test("--mcp's download probes the link, then saves the file into the folder it was given (F1108)")
+func mcpDownloadProbesThenSaves() async throws {
+    let library = try temporaryLibrary()
+    defer { try? FileManager.default.removeItem(at: library) }
+    let calls = try installFakeDownloader(in: library)
+    let folder = library.appendingPathComponent("Saved here", isDirectory: true)
+
+    let saved = try await MCPCommand.download(
+        "https://youtu.be/abc", into: folder, kind: .video, applicationSupport: library)
+    #expect(saved.path.lastPathComponent == "Fake clip [abc].mp4")
+    #expect(saved.path.deletingLastPathComponent().resolvingSymlinksInPath() == folder.resolvingSymlinksInPath())
+    #expect(saved.title == "Fake clip")
+    #expect(saved.durationSeconds == 12.5)
+    let log = try String(contentsOf: calls, encoding: .utf8).split(separator: "\n")
+    #expect(log.count == 2)
+    #expect(log.first?.contains("--dump-single-json") == true)
+    #expect(log.last?.contains("--merge-output-format mp4") == true)
+}
+
+@Test("--mcp's download refuses a playlist or a live stream from the probe, and saves nothing (F1108)")
+func mcpDownloadRefusesPlaylistsAndLiveStreams() async throws {
+    let library = try temporaryLibrary()
+    defer { try? FileManager.default.removeItem(at: library) }
+    let calls = try installFakeDownloader(in: library)
+    let folder = library.appendingPathComponent("Saved here", isDirectory: true)
+    await #expect(throws: MediaDownloadError.playlistNotSupported) {
+        _ = try await MCPCommand.download("https://example.com/playlist/1", into: folder, kind: .video, applicationSupport: library)
+    }
+    await #expect(throws: MediaDownloadError.liveInProgress) {
+        _ = try await MCPCommand.download("https://example.com/live/1", into: folder, kind: .video, applicationSupport: library)
+    }
+    let log = try String(contentsOf: calls, encoding: .utf8).split(separator: "\n")
+    #expect(log.count == 2)
+    #expect(log.allSatisfy { $0.contains("--dump-single-json") })
+    #expect(!FileManager.default.fileExists(atPath: folder.path))
+}
+
+@Test("--mcp's toolbox downloads through the library's downloader and never into the library (F1108)")
+func mcpToolboxWiresTheDownload() async throws {
+    let library = try temporaryLibrary()
+    defer { try? FileManager.default.removeItem(at: library) }
+    _ = try installFakeDownloader(in: library)
+    let server = MCPCommand.makeToolbox(applicationSupport: library)
+    defer { server.shutdown() }
+
+    let intoLibrary = library.appendingPathComponent("WhisperMeet/Recordings", isDirectory: true)
+    let refused = await server.toolbox.call(name: "download_media", arguments: [
+        "url": "https://youtu.be/abc", "directory": .string(intoLibrary.path),
+    ])
+    #expect(refused.isError)
+    #expect(refused.text.contains("WhisperMeet's own data folder"))
+
+    // The library the app opens by default is protected too, when the server was pointed at another
+    // one (`WHISPERMEET_LIBRARY`, or this test's folder). Only its path is named; nothing is read.
+    let defaultLibrary = WhisperMeetLibrary.root(environment: [:]).appendingPathComponent("Recordings")
+    let alsoRefused = await server.toolbox.call(name: "download_media", arguments: [
+        "url": "https://youtu.be/abc", "directory": .string(defaultLibrary.path),
+    ])
+    #expect(alsoRefused.isError)
+    #expect(alsoRefused.text.contains("WhisperMeet's own data folder"))
+
+    // Whether FFmpeg is installed is this machine's business, so the expectation asks the code.
+    let folder = library.appendingPathComponent("Saved here", isDirectory: true)
+    let result = await server.toolbox.call(name: "download_media", arguments: [
+        "url": "https://youtu.be/abc", "directory": .string(folder.path),
+    ])
+    if MediaDownloadRuntime.findFFmpeg() != nil {
+        #expect(!result.isError, "\(result.text)")
+        #expect(result.text.contains("Fake clip [abc].mp4"))
+    } else {
+        #expect(result.isError)
+        #expect(result.text.contains("FFmpeg"))
+    }
+}

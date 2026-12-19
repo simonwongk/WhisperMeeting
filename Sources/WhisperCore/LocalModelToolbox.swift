@@ -1,10 +1,11 @@
 import Foundation
 
-// F1101 — the tools `WhisperMeet --mcp` offers other AI agents: the on-device models, and nothing
-// else. Each tool reads only what the agent hands it (a file path, a piece of text); none of them
-// reads the WhisperMeet library, and none of them starts a model download — a model that is not on disk
-// is refused with a sentence saying how to get it, because a multi-gigabyte download started by an
-// agent's tool call is not something the user asked for.
+// F1101 — the tools `WhisperMeet --mcp` offers other AI agents: the on-device models, and since F1108
+// the app's downloader. Each tool reads only what the agent hands it (a file path, a piece of text, a
+// link); none of them reads the WhisperMeet library, and none of them starts a model download — a
+// model that is not on disk is refused with a sentence saying how to get it, because a multi-gigabyte
+// download started by an agent's tool call is not something the user asked for. `download_media`
+// fetches only the one video the agent names, into a folder outside the library.
 
 /// What is on disk, as the tools need to know it before they run anything.
 public struct LocalModelStatus: Sendable, Equatable {
@@ -16,17 +17,36 @@ public struct LocalModelStatus: Sendable, Equatable {
     public var summarizer: Bool
     /// The same runtime with its resident helper (`refine_server.py`), which answers questions.
     public var chat: Bool
+    /// The app's downloader, `yt-dlp` (F1108).
+    public var downloader: Bool
+    /// FFmpeg, which the downloader needs to merge a video's picture and sound or convert its sound.
+    public var ffmpeg: Bool
 
     public init(
         whisperRuntime: Bool, whisperLargeDownloaded: Bool, whisperTurboDownloaded: Bool,
-        qwenASR: Bool, summarizer: Bool, chat: Bool
+        qwenASR: Bool, summarizer: Bool, chat: Bool, downloader: Bool = false, ffmpeg: Bool = false
     ) {
+        self.downloader = downloader
+        self.ffmpeg = ffmpeg
         self.whisperRuntime = whisperRuntime
         self.whisperLargeDownloaded = whisperLargeDownloaded
         self.whisperTurboDownloaded = whisperTurboDownloaded
         self.qwenASR = qwenASR
         self.summarizer = summarizer
         self.chat = chat
+    }
+}
+
+/// A file `download_media` saved (F1108), with what the probe said about it.
+public struct SavedMedia: Sendable, Equatable {
+    public var path: URL
+    public var title: String?
+    public var durationSeconds: Double?
+
+    public init(path: URL, title: String?, durationSeconds: Double?) {
+        self.path = path
+        self.title = title
+        self.durationSeconds = durationSeconds
     }
 }
 
@@ -38,6 +58,8 @@ public struct LocalModelEngines: Sendable {
     /// The text, and the transcript's language code when the caller knows it.
     public var summarize: @Sendable (String, String?) async throws -> MeetingSummary
     public var ask: @Sendable (RefineRequest) async throws -> String
+    /// Saves the linked video (already validated) into the folder (already checked) — F1108.
+    public var download: @Sendable (String, URL, SavedMediaKind) async throws -> SavedMedia
     /// Stops the resident question-answering model, if it is running, and waits until it has.
     public var releaseResident: @Sendable () async -> Void
 
@@ -46,8 +68,10 @@ public struct LocalModelEngines: Sendable {
         transcribe: @escaping @Sendable (URL, MeetingTranscriptionEngine, WhisperLanguage) async throws -> TranscriptionResult,
         summarize: @escaping @Sendable (String, String?) async throws -> MeetingSummary,
         ask: @escaping @Sendable (RefineRequest) async throws -> String,
+        download: @escaping @Sendable (String, URL, SavedMediaKind) async throws -> SavedMedia,
         releaseResident: @escaping @Sendable () async -> Void
     ) {
+        self.download = download
         self.status = status
         self.transcribe = transcribe
         self.summarize = summarize
@@ -112,6 +136,8 @@ public struct LocalModelToolbox: MCPToolProvider {
     public static let defaultIdleSeconds: TimeInterval = 300
 
     private let engines: LocalModelEngines
+    private let downloadFolder: URL
+    private let protectedFolders: [URL]
     private let gate: ModelJobGate
     private let idleSeconds: TimeInterval
     private let sleep: Sleeper
@@ -121,13 +147,19 @@ public struct LocalModelToolbox: MCPToolProvider {
         get async { await idleState.outcomes }
     }
 
-    /// `sleep` is for tests; nil sleeps for real.
+    /// `downloadFolder` is where `download_media` saves when the caller names no folder;
+    /// `protectedFolders` are WhisperMeet's data folders, which it never saves into. `sleep` is for tests;
+    /// nil sleeps for real.
     public init(
         engines: LocalModelEngines,
+        downloadFolder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads"),
+        protectedFolders: [URL] = [WhisperMeetLibrary.root()],
         idleSeconds: TimeInterval = LocalModelToolbox.defaultIdleSeconds,
         sleep: Sleeper? = nil
     ) {
         self.engines = engines
+        self.downloadFolder = downloadFolder
+        self.protectedFolders = protectedFolders
         self.gate = ModelJobGate()
         self.idleSeconds = idleSeconds
         self.sleep = sleep ?? { seconds in try await Task.sleep(for: .seconds(seconds)) }
@@ -206,9 +238,35 @@ public struct LocalModelToolbox: MCPToolProvider {
             ]
         ),
         MCPToolDefinition(
+            name: "download_media",
+            title: "Download a video from a link",
+            description: """
+            Downloads one video from a link (YouTube, or another site WhisperMeet's downloader, yt-dlp, \
+            supports) and saves it on this Mac in the folder you choose. The video is saved as MP4, \
+            preferring H.264 with AAC so it plays in QuickTime; audio_only saves only the sound, as M4A. \
+            Returns the saved file's path, which transcribe_audio accepts. This is the one tool that uses \
+            the network. Playlists, channels and live streams are refused; a long video can take minutes.
+            """,
+            inputSchema: [
+                "type": "object",
+                "properties": [
+                    "url": ["type": "string", "description": "The link to one video."],
+                    "directory": [
+                        "type": "string",
+                        "description": "Absolute path of the folder to save into (~/ is allowed); created if it does not exist. Default: ~/Downloads.",
+                    ],
+                    "audio_only": [
+                        "type": "boolean", "default": false, "description": "Save only the sound, as M4A.",
+                    ],
+                ],
+                "required": ["url"],
+                "additionalProperties": false,
+            ]
+        ),
+        MCPToolDefinition(
             name: "local_models_status",
             title: "Which on-device models are installed",
-            description: "Says which of WhisperMeet's on-device models are installed and ready to use.",
+            description: "Says which of WhisperMeet's on-device models, and whether its downloader, are installed and ready to use.",
             inputSchema: ["type": "object", "additionalProperties": false]
         ),
     ]
@@ -230,6 +288,7 @@ public struct LocalModelToolbox: MCPToolProvider {
             case "transcribe_audio": return try await transcribe(arguments)
             case "summarize_text": return try await summarize(arguments)
             case "ask_local_model": return try await ask(arguments)
+            case "download_media": return try await download(arguments)
             case "local_models_status": return try status(arguments)
             default: return .failure("Unknown tool: \(name)")
             }
@@ -308,6 +367,121 @@ public struct LocalModelToolbox: MCPToolProvider {
         return .success(reply)
     }
 
+    /// Not behind the one-job gate: a download uses the network and the disk, not the GPU, so it
+    /// neither slows a model job nor needs to wait for one.
+    private func download(_ arguments: [String: JSONValue]) async throws -> MCPToolResult {
+        try Self.allowOnly(["url", "directory", "audio_only"], in: arguments)
+        guard case .string(let raw)? = arguments["url"],
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw Refusal("url is required: the link to one video.")
+        }
+        // The app's own check of a pasted link (F183): http or https only, no leading "-" that
+        // yt-dlp would read as an option, no control characters.
+        let link = try MediaSourceURL.validate(raw)
+        guard !link.isPlaylist else {
+            throw Refusal("That link is a playlist or channel; give the link of one video.")
+        }
+        let folder = try saveFolder(arguments["directory"])
+        let kind: SavedMediaKind
+        switch arguments["audio_only"] {
+        case nil, .null?, .bool(false)?: kind = .video
+        case .bool(true)?: kind = .audio
+        default: throw Refusal("audio_only must be true or false.")
+        }
+        let status = engines.status()
+        guard status.downloader else {
+            throw Refusal("""
+            WhisperMeet's downloader (yt-dlp) is not installed. Install it in WhisperMeet under Settings → \
+            Local recognition (Install Local Whisper), which includes the downloader.
+            """)
+        }
+        guard status.ffmpeg else {
+            throw Refusal("""
+            The downloader needs FFmpeg, which is not installed. Install Local Whisper in WhisperMeet \
+            (Settings → Local recognition) installs it, as does brew install ffmpeg.
+            """)
+        }
+
+        let saved = try await engines.download(link.url, folder, kind)
+        // Checked, not assumed: yt-dlp rewrites a path it is given (the `$` refused above is one way),
+        // and a folder can be swapped for a link between the check and the download.
+        let landed = Self.resolvingExistingPart(saved.path.deletingLastPathComponent()).path
+        guard landed == Self.resolvingExistingPart(folder).path else {
+            throw Refusal("""
+            The downloader saved \(saved.path.path), which is not in the folder it was asked for \
+            (\(folder.path)).
+            """)
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: saved.path.path))?[.size] as? NSNumber
+        var details: [String] = []
+        if let title = saved.title { details.append("Title: \(title)") }
+        if let duration = saved.durationSeconds, duration.isFinite, duration > 0 {
+            details.append("Duration: \(TranscriptFormatter.clock(duration))")
+        }
+        if let size { details.append("Size: \(ByteCountFormatter.string(fromByteCount: size.int64Value, countStyle: .file))") }
+        var text = "Saved: \(saved.path.path)"
+        if !details.isEmpty { text += "\n" + details.joined(separator: " · ") }
+        text += "\nTo transcribe it, pass this path to transcribe_audio."
+        return .success(text, structured: [
+            "path": .string(saved.path.path),
+            "kind": .string(kind.rawValue),
+            "title": saved.title.map(JSONValue.string) ?? .null,
+            "durationSeconds": saved.durationSeconds.flatMap { $0.isFinite ? .double($0) : nil } ?? .null,
+            "bytes": size.map { .int($0.intValue) } ?? .null,
+        ])
+    }
+
+    /// The folder to save into: the one given, with `~` expanded and `..` folded, or the default.
+    /// Never WhisperMeet's own data folder or anything in it — not by a path that leads there through
+    /// `..` or a symbolic link either, and not by changing letter case, which APFS ignores by default.
+    private func saveFolder(_ value: JSONValue?) throws -> URL {
+        let raw: String
+        switch value {
+        case nil, .null?: raw = downloadFolder.path
+        case .string(let given)?:
+            let trimmed = given.trimmingCharacters(in: .whitespacesAndNewlines)
+            raw = trimmed.isEmpty ? downloadFolder.path : trimmed
+        default: throw Refusal("directory must be a string: the absolute path of a folder.")
+        }
+        let path = (raw as NSString).expandingTildeInPath
+        guard path.hasPrefix("/") else {
+            throw Refusal("directory must be absolute (start with / or ~/), not \(raw).")
+        }
+        // yt-dlp expands `$NAME` in a path it is given and has no escape for it on macOS
+        // (`MediaDownloadArguments.saveCopy`), so the folder checked here would not be the folder used.
+        guard !path.contains("$") else {
+            throw Refusal("directory cannot contain $: the downloader would read it as a variable. Choose another folder.")
+        }
+        let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            throw Refusal("\(folder.path) is a file, not a folder.")
+        }
+        let target = Self.resolvingExistingPart(folder).path.lowercased()
+        for protected in protectedFolders {
+            let library = Self.resolvingExistingPart(protected.standardizedFileURL).path.lowercased()
+            guard target != library, !target.hasPrefix(library.hasSuffix("/") ? library : library + "/") else {
+                throw Refusal("""
+                \(folder.path) is in WhisperMeet's own data folder (\(protected.path)), which this \
+                server never writes into; choose another folder.
+                """)
+            }
+        }
+        return folder
+    }
+
+    /// `url` with the symbolic links of the part that exists resolved, and the rest — folders that
+    /// are yet to be created — kept as written.
+    static func resolvingExistingPart(_ url: URL) -> URL {
+        var existing = url
+        var missing: [String] = []
+        while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
+            missing.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        return missing.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }
+    }
+
     private func status(_ arguments: [String: JSONValue]) throws -> MCPToolResult {
         try Self.allowOnly([], in: arguments)
         let status = engines.status()
@@ -320,6 +494,7 @@ public struct LocalModelToolbox: MCPToolProvider {
             "Qwen3-ASR: \(status.qwenASR ? "ready" : "not installed")",
             "On-device language model, summaries: \(status.summarizer ? "ready" : "not installed")",
             "On-device language model, questions: \(status.chat ? "ready" : "not installed")",
+            "Downloader: \(!status.downloader ? "not installed" : status.ffmpeg ? "ready" : "needs FFmpeg")",
         ]
         return .success(lines.joined(separator: "\n"), structured: [
             "whisperLarge": .bool(status.whisperRuntime && status.whisperLargeDownloaded),
@@ -327,6 +502,7 @@ public struct LocalModelToolbox: MCPToolProvider {
             "qwenASR": .bool(status.qwenASR),
             "summarizer": .bool(status.summarizer),
             "chat": .bool(status.chat),
+            "downloader": .bool(status.downloader && status.ffmpeg),
         ])
     }
 

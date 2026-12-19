@@ -12,7 +12,8 @@ import WhisperCore
 /// or permission prompt exists, so a headless run never shows a second WhisperMeet.
 ///
 /// **What it can touch.** Only what the agent hands a tool: the audio file it names, the text it
-/// sends. It never opens the meeting library, the dictation log or the settings; each run's working
+/// sends, the link it gives and the folder it names for the download (F1108), which may not be the
+/// library's. It never opens the meeting library, the dictation log or the settings; each run's working
 /// files go in temporary folders that are removed afterwards. It starts no model download: a model
 /// not on disk is refused with a sentence saying how to get it (`LocalModelToolbox`).
 enum MCPCommand {
@@ -33,8 +34,9 @@ enum MCPCommand {
     small language model (Gemma 3 4B). Everything runs on this Mac and nothing is uploaded. The \
     server reads only the files and text you pass it — never the user's WhisperMeet library — and \
     does not download models (they are installed in the WhisperMeet app); call local_models_status \
-    to see what is installed. This server runs one job at a time, and transcribing a long recording \
-    can take several minutes.
+    to see what is installed. download_media saves a video from a link into a folder you choose, and \
+    its path can then go to transcribe_audio. The models run one job at a time, and transcribing a \
+    long recording can take several minutes.
     """
 
     /// True for `WhisperMeet --mcp`. Only an argument counts — never the program's own path — and
@@ -52,7 +54,9 @@ enum MCPCommand {
             whisperTurboDownloaded: LocalWhisperRuntime.checkpointCached(.turbo, applicationSupport: applicationSupport),
             qwenASR: QwenASRRuntime.isInstalled(applicationSupport: applicationSupport),
             summarizer: SummarizerRuntime.isInstalled(applicationSupport: applicationSupport),
-            chat: SummarizerRuntime.isRefineHelperInstalled(applicationSupport: applicationSupport)
+            chat: SummarizerRuntime.isRefineHelperInstalled(applicationSupport: applicationSupport),
+            downloader: MediaDownloadRuntime.findExecutable(applicationSupport: applicationSupport) != nil,
+            ffmpeg: MediaDownloadRuntime.findFFmpeg() != nil
         )
     }
 
@@ -99,9 +103,20 @@ enum MCPCommand {
                     chatModel.shutdown()
                 }
             },
+            download: { url, folder, kind in
+                try await download(url, into: folder, kind: kind, applicationSupport: applicationSupport)
+            },
             releaseResident: { await chatModel.evict() }
         )
-        return Server(toolbox: LocalModelToolbox(engines: engines), chatModel: chatModel)
+        // The library in use is `Runtime`'s parent, wherever `WHISPERMEET_LIBRARY` (F312) or the test's
+        // folder puts it. The one the app opens by default is the user's too, so `download_media` saves
+        // into neither.
+        let library = LocalWhisperRuntime.managedDirectory(applicationSupport: applicationSupport).deletingLastPathComponent()
+        let defaultLibrary = WhisperMeetLibrary.root(environment: [:])
+        return Server(
+            toolbox: LocalModelToolbox(engines: engines, protectedFolders: [library, defaultLibrary]),
+            chatModel: chatModel
+        )
     }
 
     /// The meeting path's engine calls (`AppModel.executeEngine`), minus everything about a meeting:
@@ -133,6 +148,23 @@ enum MCPCommand {
             executableURL: executable,
             modelDirectory: LocalWhisperRuntime.modelDirectory(applicationSupport: applicationSupport)
         ).transcribe(recordingAt: audio, options: .accuracyFirst(model: model, language: language))
+    }
+
+    /// `download_media`'s engine (F1108): the app's downloader, probed first as the link import is
+    /// (F183). The probe is what refuses a link that resolves to a playlist or channel (F495), which
+    /// the link's shape alone cannot always tell, and what says a stream is live; it also supplies
+    /// the title and length reported back.
+    static func download(
+        _ url: String, into folder: URL, kind: SavedMediaKind, applicationSupport: URL?
+    ) async throws -> SavedMedia {
+        guard let executable = MediaDownloadRuntime.findExecutable(applicationSupport: applicationSupport) else {
+            throw MediaDownloadError.runtimeNotInstalled
+        }
+        let client = MediaDownloadClient(executableURL: executable)
+        let probe = try await client.probe(url: url)
+        if probe.isLive { throw MediaDownloadError.liveInProgress }
+        let path = try await client.saveCopy(url: url, into: folder, kind: kind)
+        return SavedMedia(path: path, title: probe.title, durationSeconds: probe.durationSeconds)
     }
 
     /// Serves stdin/stdout until the client closes stdin, then stops the resident model and exits.

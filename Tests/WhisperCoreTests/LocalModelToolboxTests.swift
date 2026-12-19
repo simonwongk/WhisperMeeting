@@ -27,7 +27,7 @@ private struct EngineFailure: LocalizedError {
 
 private let allInstalled = LocalModelStatus(
     whisperRuntime: true, whisperLargeDownloaded: true, whisperTurboDownloaded: true,
-    qwenASR: true, summarizer: true, chat: true
+    qwenASR: true, summarizer: true, chat: true, downloader: true, ffmpeg: true
 )
 
 private func makeEngines(
@@ -74,6 +74,14 @@ private func makeEngines(
             if failing { throw EngineFailure() }
             return "Forty-two."
         },
+        download: { url, folder, kind in
+            log.add("download \(url) \(folder.path) \(kind.rawValue)")
+            if failing { throw EngineFailure() }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let saved = folder.appendingPathComponent("Me at the zoo [jNQXAC9IVRw].\(kind == .audio ? "m4a" : "mp4")")
+            try Data(repeating: 7, count: 742_369).write(to: saved)
+            return SavedMedia(path: saved, title: "Me at the zoo", durationSeconds: 19)
+        },
         releaseResident: { log.add("release") }
     )
 }
@@ -109,10 +117,12 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
 // MARK: - The published tools
 
-@Test("The toolbox publishes its four tools with closed object schemas (F1101)")
-func toolboxPublishesFourTools() {
+@Test("The toolbox publishes its five tools with closed object schemas (F1101, F1108)")
+func toolboxPublishesItsTools() {
     let toolbox = LocalModelToolbox(engines: makeEngines(EngineLog()))
-    #expect(toolbox.tools.map(\.name) == ["transcribe_audio", "summarize_text", "ask_local_model", "local_models_status"])
+    #expect(toolbox.tools.map(\.name) == [
+        "transcribe_audio", "summarize_text", "ask_local_model", "download_media", "local_models_status",
+    ])
     for tool in toolbox.tools {
         let schema = tool.inputSchema.objectValue
         #expect(schema?["type"] == "object")
@@ -125,6 +135,8 @@ func toolboxPublishesFourTools() {
     #expect(toolbox.tools[0].inputSchema.objectValue?["required"] == requiredPath)
     #expect(toolbox.tools[1].inputSchema.objectValue?["required"] == requiredText)
     #expect(toolbox.tools[2].inputSchema.objectValue?["required"] == requiredPrompt)
+    let requiredURL: JSONValue = ["url"]
+    #expect(toolbox.tools[3].inputSchema.objectValue?["required"] == requiredURL)
 }
 
 // MARK: - transcribe_audio
@@ -369,6 +381,26 @@ func statusReportsEachModel() async throws {
     #expect(result.text.contains("Qwen3-ASR: not installed"))
     #expect(result.structuredContent?["whisperTurbo"] == false)
     #expect(result.structuredContent?["chat"] == true)
+    #expect(result.text.contains("Downloader: not installed"))
+    #expect(result.structuredContent?["downloader"] == false)
+}
+
+@Test("local_models_status says whether the downloader is ready, and that it needs FFmpeg (F1108)")
+func statusReportsTheDownloader() async throws {
+    func report(downloader: Bool, ffmpeg: Bool) async -> MCPToolResult {
+        let status = LocalModelStatus(
+            whisperRuntime: true, whisperLargeDownloaded: true, whisperTurboDownloaded: true,
+            qwenASR: true, summarizer: true, chat: true, downloader: downloader, ffmpeg: ffmpeg
+        )
+        return await LocalModelToolbox(engines: makeEngines(EngineLog(), status: status)).call(
+            name: "local_models_status", arguments: [:])
+    }
+    let ready = await report(downloader: true, ffmpeg: true)
+    #expect(ready.text.contains("Downloader: ready"))
+    #expect(ready.structuredContent?["downloader"] == true)
+    let noFFmpeg = await report(downloader: true, ffmpeg: false)
+    #expect(noFFmpeg.text.contains("Downloader: needs FFmpeg"))
+    #expect(noFFmpeg.structuredContent?["downloader"] == false)
 }
 
 // MARK: - One job at a time, and the warm model released
@@ -450,4 +482,230 @@ func transcribeRefusesWhatIsNotARegularFile() async throws {
     let linked = await LocalModelToolbox(engines: makeEngines(log)).call(
         name: "transcribe_audio", arguments: ["path": .string(link.path)])
     #expect(!linked.isError, "\(linked.text)")
+}
+
+// MARK: - download_media (F1108)
+
+private func downloadFolders() throws -> (downloads: URL, library: URL) {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("LocalModelToolboxTests-download-\(UUID().uuidString)", isDirectory: true)
+    let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+    let library = root.appendingPathComponent("WhisperMeet", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+    return (downloads, library)
+}
+
+private func downloadToolbox(_ log: EngineLog, status: LocalModelStatus = allInstalled, failing: Bool = false) throws
+    -> (LocalModelToolbox, downloads: URL, library: URL)
+{
+    let folders = try downloadFolders()
+    let toolbox = LocalModelToolbox(
+        engines: makeEngines(log, status: status, failing: failing),
+        downloadFolder: folders.downloads, protectedFolders: [folders.library]
+    )
+    return (toolbox, folders.downloads, folders.library)
+}
+
+@Test("download_media saves the video into the default folder and says where, for transcribe_audio (F1108)")
+func downloadDefaultsToTheDownloadsFolder() async throws {
+    let log = EngineLog()
+    let (toolbox, downloads, _) = try downloadToolbox(log)
+    let result = await toolbox.call(name: "download_media", arguments: [
+        "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    ])
+    #expect(!result.isError, "\(result.text)")
+    #expect(log.all == ["download https://www.youtube.com/watch?v=jNQXAC9IVRw \(downloads.path) video"])
+    let saved = downloads.appendingPathComponent("Me at the zoo [jNQXAC9IVRw].mp4").path
+    #expect(result.text.contains("Saved: \(saved)"))
+    #expect(result.text.contains("Me at the zoo"))
+    #expect(result.text.contains("0:19"))
+    #expect(result.text.contains("transcribe_audio"))
+    #expect(result.structuredContent?["path"] == .string(saved))
+    #expect(result.structuredContent?["kind"] == "video")
+    #expect(result.structuredContent?["bytes"] == .int(742_369))
+}
+
+@Test("download_media saves into the folder it is given, expanding ~, and audio_only asks for audio (F1108)")
+func downloadUsesTheGivenFolderAndKind() async throws {
+    let log = EngineLog()
+    let (toolbox, downloads, _) = try downloadToolbox(log)
+    let target = downloads.appendingPathComponent("Clips/New", isDirectory: true)
+    let result = await toolbox.call(name: "download_media", arguments: [
+        "url": "https://youtu.be/jNQXAC9IVRw", "directory": .string(target.path), "audio_only": true,
+    ])
+    #expect(!result.isError, "\(result.text)")
+    #expect(log.all == ["download https://youtu.be/jNQXAC9IVRw \(target.path) audio"])
+    #expect(result.structuredContent?["kind"] == "audio")
+
+    // A failing engine, so the home folder is only named, never written to.
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let tildeLog = EngineLog()
+    let folders = try downloadFolders()
+    let tilde = LocalModelToolbox(
+        engines: makeEngines(tildeLog, failing: true), downloadFolder: folders.downloads, protectedFolders: [folders.library])
+    let name = "WhisperMeet-F1108-\(UUID().uuidString)"
+    _ = await tilde.call(name: "download_media", arguments: ["url": "https://youtu.be/x", "directory": .string("~/\(name)")])
+    #expect(tildeLog.all == ["download https://youtu.be/x \(home)/\(name) video"])
+    #expect(!FileManager.default.fileExists(atPath: "\(home)/\(name)"))
+}
+
+@Test("download_media refuses a bad link, folder or argument without downloading anything (F1108)")
+func downloadValidatesArguments() async throws {
+    let log = EngineLog()
+    let (toolbox, downloads, library) = try downloadToolbox(log)
+    let aFile = downloads.appendingPathComponent("not-a-folder.txt")
+    try Data("x".utf8).write(to: aFile)
+    let linkToLibrary = downloads.appendingPathComponent("library-link")
+    try FileManager.default.createSymbolicLink(at: linkToLibrary, withDestinationURL: library)
+    // Bound outside the literal: a long heterogeneous literal is what the runner's Swift 6.1 gives up
+    // type-checking (F1085).
+    let throughDotDot: String = downloads.path + "/../WhisperMeet"
+    let inOtherCase: String = library.path.uppercased()
+    // The same folder by the firmlink every user folder also has under the Data volume. realpath, not
+    // `resolvingSymlinksInPath`, which drops the `/private` of `/private/var` that the Data volume keeps.
+    let real = try #require(realpath(library.path, nil))
+    defer { free(real) }
+    let dataVolumeAlias: String = "/System/Volumes/Data" + String(cString: real)
+    try #require(FileManager.default.fileExists(atPath: dataVolumeAlias))
+    let lookalike: String = library.path + "Other"
+    try FileManager.default.createDirectory(atPath: lookalike, withIntermediateDirectories: true)
+    let shellVariable: String = downloads.path + "/$HOME/x"
+    let bracedVariable: String = downloads.path + "/${HOME}"
+
+    let cases: [([String: JSONValue], String)] = [
+        ([:], "url is required"),
+        (["url": ""], "url is required"),
+        (["url": 5], "url is required"),
+        (["url": "file:///etc/passwd"], "Only http and https links"),
+        (["url": "-o/tmp/x"], "cannot begin with"),
+        (["url": "https://www.youtube.com/playlist?list=PL123"], "playlist or channel"),
+        (["url": "https://youtu.be/x", "directory": "Movies"], "directory must be absolute"),
+        (["url": "https://youtu.be/x", "directory": .string(aFile.path)], "is a file, not a folder"),
+        (["url": "https://youtu.be/x", "directory": .string(library.path)], "WhisperMeet's own data folder"),
+        (["url": "https://youtu.be/x", "directory": .string(library.appendingPathComponent("Recordings/x").path)],
+         "WhisperMeet's own data folder"),
+        (["url": "https://youtu.be/x", "directory": .string(throughDotDot)], "WhisperMeet's own data folder"),
+        (["url": "https://youtu.be/x", "directory": .string(linkToLibrary.appendingPathComponent("New").path)],
+         "WhisperMeet's own data folder"),
+        (["url": "https://youtu.be/x", "directory": .string(inOtherCase)], "WhisperMeet's own data folder"),
+        (["url": "https://youtu.be/x", "directory": .string(dataVolumeAlias)], "WhisperMeet's own data folder"),
+        (["url": "https://youtu.be/x", "directory": .string(shellVariable)], "cannot contain $"),
+        (["url": "https://youtu.be/x", "directory": .string(bracedVariable)], "cannot contain $"),
+        (["url": "https://youtu.be/x", "audio_only": "yes"], "audio_only must be true or false"),
+        (["url": "https://youtu.be/x", "format": "mp4"], "Unknown argument format"),
+    ]
+    for (arguments, expected) in cases {
+        let result = await toolbox.call(name: "download_media", arguments: arguments)
+        #expect(result.isError, "\(arguments)")
+        #expect(result.text.contains(expected), "\(arguments) → \(result.text)")
+    }
+    #expect(log.all.isEmpty)
+
+    // A folder whose name only begins like the library's is not in it.
+    let beside = await toolbox.call(name: "download_media", arguments: ["url": "https://youtu.be/x", "directory": .string(lookalike)])
+    #expect(!beside.isError, "\(beside.text)")
+}
+
+@Test("download_media protects every folder it is given, not only the first (F1108)")
+func downloadProtectsEveryLibrary() async throws {
+    let log = EngineLog()
+    let folders = try downloadFolders()
+    let other = folders.downloads.deletingLastPathComponent().appendingPathComponent("Default library", isDirectory: true)
+    let toolbox = LocalModelToolbox(
+        engines: makeEngines(log), downloadFolder: folders.downloads, protectedFolders: [folders.library, other])
+    let result = await toolbox.call(name: "download_media", arguments: [
+        "url": "https://youtu.be/x", "directory": .string(other.appendingPathComponent("Recordings").path),
+    ])
+    #expect(result.isError)
+    #expect(result.text.contains("WhisperMeet's own data folder"))
+    #expect(log.all.isEmpty)
+}
+
+@Test("download_media reports an error when the file did not land in the folder it was given (F1108)")
+func downloadChecksWhereTheFileLanded() async throws {
+    // yt-dlp expands what it reads as a shell variable in a path, and a folder can change between the
+    // check and the download, so where the file landed is checked, not assumed.
+    let log = EngineLog()
+    let folders = try downloadFolders()
+    let elsewhere = folders.downloads.deletingLastPathComponent().appendingPathComponent("Elsewhere", isDirectory: true)
+    let base = makeEngines(log)
+    let engines = LocalModelEngines(
+        status: base.status, transcribe: base.transcribe, summarize: base.summarize, ask: base.ask,
+        download: { url, _, kind in try await base.download(url, elsewhere, kind) },
+        releaseResident: base.releaseResident
+    )
+    let toolbox = LocalModelToolbox(engines: engines, downloadFolder: folders.downloads, protectedFolders: [folders.library])
+    let result = await toolbox.call(name: "download_media", arguments: ["url": "https://youtu.be/x"])
+    #expect(result.isError)
+    #expect(result.text.contains("not in the folder it was asked for"))
+    #expect(result.text.contains(elsewhere.path))
+}
+
+@Test("download_media is refused, with how to install it, when the downloader or FFmpeg is missing (F1108)")
+func downloadRefusesWithoutTheDownloader() async throws {
+    func status(downloader: Bool, ffmpeg: Bool) -> LocalModelStatus {
+        LocalModelStatus(
+            whisperRuntime: true, whisperLargeDownloaded: true, whisperTurboDownloaded: true,
+            qwenASR: true, summarizer: true, chat: true, downloader: downloader, ffmpeg: ffmpeg
+        )
+    }
+    let log = EngineLog()
+    let (noDownloader, _, _) = try downloadToolbox(log, status: status(downloader: false, ffmpeg: true))
+    let first = await noDownloader.call(name: "download_media", arguments: ["url": "https://youtu.be/x"])
+    #expect(first.isError)
+    #expect(first.text.contains("Install Local Whisper"))
+    let (noFFmpeg, _, _) = try downloadToolbox(log, status: status(downloader: true, ffmpeg: false))
+    let second = await noFFmpeg.call(name: "download_media", arguments: ["url": "https://youtu.be/x"])
+    #expect(second.isError)
+    #expect(second.text.contains("FFmpeg"))
+    #expect(log.all.isEmpty)
+}
+
+@Test("A download failure is a tool error carrying the downloader's own explanation (F1108)")
+func downloadFailureIsAToolError() async throws {
+    let log = EngineLog()
+    let (toolbox, _, _) = try downloadToolbox(log, failing: true)
+    let result = await toolbox.call(name: "download_media", arguments: ["url": "https://youtu.be/x"])
+    #expect(result.isError)
+    #expect(result.text == "The helper stopped.")
+}
+
+/// Holds a transcription open until the test lets it finish.
+private final class Latch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open = false
+    func release() { lock.withLock { open = true } }
+    var isOpen: Bool { lock.withLock { open } }
+}
+
+@Test("A download does not wait behind a model job: it uses the network, not the GPU (F1108)")
+func downloadDoesNotWaitForTheModelGate() async throws {
+    // The transcription holds the one-job gate until the download has finished. Were the download
+    // behind the gate, it could never finish, and the poll below fails by name instead of hanging.
+    let log = EngineLog()
+    let latch = Latch()
+    let base = makeEngines(log)
+    let engines = LocalModelEngines(
+        status: base.status,
+        transcribe: { url, engine, language in
+            log.add("transcribe started")
+            while !latch.isOpen { try await Task.sleep(for: .milliseconds(5)) }
+            return try await base.transcribe(url, engine, language)
+        },
+        summarize: base.summarize, ask: base.ask, download: base.download, releaseResident: base.releaseResident
+    )
+    let folders = try downloadFolders()
+    let toolbox = LocalModelToolbox(engines: engines, downloadFolder: folders.downloads, protectedFolders: [folders.library])
+    let audio = try audioFile()
+    let transcription = Task { await toolbox.call(name: "transcribe_audio", arguments: ["path": .string(audio.path)]) }
+    try await pollUntil("the transcription to hold the gate") { log.all.contains("transcribe started") }
+    let download = Task { await toolbox.call(name: "download_media", arguments: ["url": "https://youtu.be/x"]) }
+    defer { latch.release() }
+    try await pollUntil("the download to start while the transcription holds the gate") {
+        log.all.contains { $0.hasPrefix("download ") }
+    }
+    #expect(await download.value.isError == false)
+    latch.release()
+    #expect(await transcription.value.isError == false)
 }
